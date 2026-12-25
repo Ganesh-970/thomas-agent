@@ -34,6 +34,11 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/tasks", "/tasks", "Show active multi-step task checklist"),
     SlashCommand("/memory", "/memory", "Show persistent local memory entries"),
     SlashCommand("/web", "/web <on|off>", "Toggle optional URL reading tool (OFF by default)"),
+    SlashCommand("/mcp", "/mcp [connect name]", "List configured MCP servers or connect & mount tools"),
+    SlashCommand("/hooks", "/hooks [add event cmd]", "List or add local lifecycle hooks (pre_tool, post_tool, etc.)"),
+    SlashCommand("/subagent", "/subagent <research|docs|coder> <task>", "Run an isolated child subagent task"),
+    SlashCommand("/lsp", "/lsp [diag path]", "List local LSP servers or run offline syntax diagnostics"),
+    SlashCommand("/browser", "/browser <on|off>", "Toggle local Playwright browser automation (OFF by default)"),
     SlashCommand("/edit", '/edit <prompt> --img "<src>" [--out "<dest>"]', "Edit a local photo on GPU and save verified output"),
     SlashCommand("/image", "/image <prompt>", "Generate a local image (if t2i model is installed)"),
     SlashCommand("/media", "/media", "Check image readiness & list real saved files in media/"),
@@ -275,6 +280,107 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
             app.log_system("Web link fetching DISABLED (strict offline mode).")
         else:
             app.log_system(f"Web link fetching is currently {'ON' if is_web_enabled() else 'OFF'}. Use /web on or /web off.")
+        return True
+
+    if cmd == "/mcp":
+        from localagent.tools.mcp_client import get_mcp_manager
+
+        mgr = get_mcp_manager()
+        for s_name, s_cfg in app.cfg.mcp_servers.items():
+            if s_name not in mgr.clients:
+                mgr.register_server(s_name, s_cfg.command, s_cfg.args, s_cfg.env)
+        if arg.startswith("connect "):
+            target = arg.split(" ", 1)[1].strip()
+            try:
+                mounted = await mgr.connect_and_mount(target, app.runtime.registry)
+                app.log_system(f"Connected MCP '{target}' — mounted {len(mounted)} tool(s): {', '.join(mounted)}")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        st = mgr.status()
+        if not st:
+            app.log_system("No MCP servers configured. Add [mcp_servers.<name>] entries in config/localagent.toml.")
+            return True
+        lines = ["MCP servers:"]
+        for s in st:
+            lines.append(f"  - {s['name']}: connected={s['connected']} tools={s['tools']}")
+        app.log_system("\n".join(lines))
+        return True
+
+    if cmd == "/hooks":
+        if arg.startswith("add "):
+            parts_h = arg[4:].strip().split(None, 1)
+            if len(parts_h) < 2:
+                app.log_system("Usage: /hooks add <pre_prompt|pre_tool|post_tool|post_turn|on_error> <command>")
+                return True
+            try:
+                spec = app.runtime.hooks.add_hook(parts_h[0], parts_h[1])
+                app.log_system(f"Added hook [{spec.event}]: {spec.command}")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        if not app.runtime.hooks.hooks:
+            app.log_system("No hooks configured. Add via `/hooks add post_tool <cmd>` or [[hooks]] in config/localagent.toml.")
+            return True
+        app.log_system(
+            "\n".join(f"  [{h.event}] match={h.tool_match} -> {h.command}" for h in app.runtime.hooks.hooks)
+        )
+        return True
+
+    if cmd == "/subagent":
+        import asyncio as _asyncio
+
+        from localagent.runtime.subagents import run_subagent_task
+
+        sub_p = arg.split(None, 1)
+        if len(sub_p) < 2:
+            app.log_system("Usage: /subagent <research|docs|coder> <task>")
+            return True
+        role, task_txt = sub_p[0], sub_p[1]
+        app.log_system(f"Starting isolated '{role}' subagent…")
+
+        async def _sub() -> None:
+            ctx = app.runtime._make_tool_ctx(app._emit_event)
+            try:
+                res = await run_subagent_task(ctx, role=role, task=task_txt)
+                app.log_system(f"[Subagent:{role}] ({res['elapsed_ms']:.0f}ms, {res['tool_calls']} tools)\n{res['summary']}")
+            except Exception as exc:
+                app.log_error(str(exc))
+
+        app._active_task = _asyncio.create_task(_sub())
+        return True
+
+    if cmd == "/lsp":
+        from localagent.tools.lsp import detect_lsp_servers
+
+        if arg.startswith("diag "):
+            fp = arg[5:].strip().strip('"').strip("'")
+            ctx = app.runtime._make_tool_ctx(app._emit_event)
+            res = await app.runtime.registry.execute_one(ctx, "lsp_diagnostics", {"path": fp})
+            app.log_system(str(res.get("result") or res.get("error")))
+            return True
+        servers = detect_lsp_servers()
+        lines = [
+            "Offline Python AST diagnostics: READY",
+            "External LSP servers detected: " + (", ".join(f"{ext} ({cmd[0]})" for ext, cmd in servers.items()) or "none (install pyright-langserver, typescript-language-server, rust-analyzer, gopls)"),
+        ]
+        app.log_system("\n".join(lines))
+        return True
+
+    if cmd == "/browser":
+        from localagent.tools.browser import is_browser_enabled, set_browser_enabled
+
+        if arg.lower() == "on":
+            set_browser_enabled(True)
+            app.log_system("Local Playwright browser automation ENABLED (`/browser off` to disable).")
+        elif arg.lower() == "off":
+            set_browser_enabled(False)
+            app.log_system("Local browser automation DISABLED (strict offline mode).")
+        else:
+            app.log_system(
+                f"Browser automation is {'ON' if is_browser_enabled() else 'OFF'}. "
+                "Use `/browser on|off`. (Optional install: uv pip install -e '.[browser]' && playwright install chromium)"
+            )
         return True
 
     if cmd == "/pet":

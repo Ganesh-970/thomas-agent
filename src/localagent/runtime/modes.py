@@ -35,6 +35,13 @@ PLAN_MODE_TOOLS: frozenset[str] = frozenset(
         "todo_read",
         "recall",
         "fetch_url",
+        "mcp_list_servers",
+        "lsp_status",
+        "lsp_diagnostics",
+        "lsp_goto_definition",
+        "lsp_find_references",
+        "lsp_hover",
+        "browser_read",
     }
 )
 

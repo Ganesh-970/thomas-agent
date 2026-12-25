@@ -14,6 +14,7 @@ from localagent.config import LocalAgentConfig
 from localagent.runtime.cache import SessionCache
 from localagent.runtime.context_manager import compact_history
 from localagent.runtime.events import AgentEvent
+from localagent.runtime.hooks import HookManager
 from localagent.runtime.llm_client import LocalLLMClient
 from localagent.runtime.modes import AgentMode
 from localagent.runtime.permissions import PermissionManager
@@ -156,6 +157,7 @@ class AgentRuntime:
             auto_approve=cfg.app.auto_approve if auto_approve is None else auto_approve,
         )
         self.registry = registry or build_default_registry(include_media=True)
+        self.hooks = HookManager.from_raw(cfg.hooks)
         self.store = SessionStore(cfg.data_path / "sessions.sqlite")
         self.media_orchestrator = media_orchestrator
         self.allowed_extra_roots: list[Path] = [Path(r).expanduser().resolve() for r in cfg.permissions.allowed_extra_roots]
@@ -283,6 +285,8 @@ class AgentRuntime:
         if self.session_id:
             await self.store.append_message(self.session_id, "user", str(user_msg["content"]))
 
+        await self.hooks.run("pre_prompt", cwd=self.cwd, payload={"text": user_text})
+
         # Capability checks: answer directly with REAL installed status (never guess!)
         if route.task_kind in {"image_edit_check", "image_gen_check"} and self.media_orchestrator is not None:
             task_key = "edit" if route.task_kind == "image_edit_check" else "t2i"
@@ -305,6 +309,7 @@ class AgentRuntime:
                     "total_ms": total_ms,
                     "tool_calls": 0,
                 }
+                await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
                 await emit(AgentEvent("done", self.last_metrics))
                 return {"ok": bool(ready_info.get("ready")), "text": msg, **self.last_metrics}
 
@@ -334,6 +339,7 @@ class AgentRuntime:
                         "total_ms": total_ms,
                         "tool_calls": 0,
                     }
+                    await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
                     await emit(AgentEvent("done", self.last_metrics))
                     return {"ok": False, "error": "media_backend_unavailable", "text": msg, **self.last_metrics}
 
@@ -485,9 +491,27 @@ class AgentRuntime:
                     )
 
             if parsed_calls:
+                # Run pre_tool hooks; block any call where a hook returns non-zero
+                allowed_calls: list[tuple[str, str, dict[str, Any]]] = []
+                for cid, name, args in parsed_calls:
+                    h_res = await self.hooks.run("pre_tool", cwd=self.cwd, tool_name=name, payload=args)
+                    blocker = next((r for r in h_res if r.blocked), None)
+                    if blocker:
+                        err_msg = f"Blocked by pre_tool hook `{blocker.command}`: {blocker.stderr or blocker.stdout}"
+                        await emit(AgentEvent("error", {"error": err_msg, "tool": name, "call_id": cid}))
+                        tm = {"role": "tool", "tool_call_id": cid, "name": name, "content": json.dumps({"ok": False, "error": err_msg})}
+                        self.history.append(tm)
+                        continue
+                    allowed_calls.append((cid, name, args))
+
                 audit_before = len(self.permissions.audit_log)
-                results = await self.registry.execute_batch(ctx, parsed_calls)
+                results = await self.registry.execute_batch(ctx, allowed_calls) if allowed_calls else []
                 total_tool_calls += len(results)
+
+                for (cid, name, args), res in zip(allowed_calls, results):
+                    await self.hooks.run("post_tool", cwd=self.cwd, tool_name=name, payload={"ok": res.get("ok"), "args": args})
+                    if not res.get("ok"):
+                        await self.hooks.run("on_error", cwd=self.cwd, tool_name=name, payload={"error": res.get("error")})
 
                 # Sync cwd back in case `set_cwd` ran
                 if ctx.cwd != self.cwd:
@@ -495,7 +519,7 @@ class AgentRuntime:
                     if self.session_id:
                         await self.store.update_session(self.session_id, cwd=self.cwd)
 
-                for (cid, name, args), res in zip(parsed_calls, results):
+                for (cid, name, args), res in zip(allowed_calls, results):
                     serialized = serialize_tool_result(res)
                     tool_msg = {
                         "role": "tool",
@@ -551,5 +575,6 @@ class AgentRuntime:
             "total_ms": total_ms,
             "tool_calls": total_tool_calls,
         }
+        await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
         await emit(AgentEvent("done", self.last_metrics))
         return {"ok": True, "text": final_text, **self.last_metrics}

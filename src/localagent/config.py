@@ -113,6 +113,12 @@ class PermissionsConfig(BaseModel):
     destructive_patterns: list[str] = Field(default_factory=lambda: list(DEFAULT_DESTRUCTIVE_PATTERNS))
 
 
+class MCPServerConfig(BaseModel):
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+
+
 class LocalAgentConfig(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
@@ -120,6 +126,8 @@ class LocalAgentConfig(BaseModel):
     media: MediaConfig = Field(default_factory=MediaConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
+    hooks: list[dict[str, Any]] = Field(default_factory=list)
+    mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
     project_root: Path = Field(default_factory=find_project_root)
 
     def resolve_dir(self, rel_or_abs: str) -> Path:

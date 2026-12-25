@@ -205,8 +205,21 @@ def serialize_tool_result(payload: dict[str, Any], max_chars: int = 24000) -> st
 
 
 def build_default_registry(include_media: bool = True) -> ToolRegistry:
-    """Create the complete Section 9 + office/PDF + skills + parity utils (+ Layer C media) tool registry."""
-    from localagent.tools import agent_utils, fs_read, fs_write, git, office_docs, project, shell, skills
+    """Create the complete tool registry (Section 9 + office/PDF + skills + MCP + LSP + subagents + browser + media)."""
+    from localagent.runtime import subagents
+    from localagent.tools import (
+        agent_utils,
+        browser,
+        fs_read,
+        fs_write,
+        git,
+        lsp,
+        mcp_client,
+        office_docs,
+        project,
+        shell,
+        skills,
+    )
 
     reg = ToolRegistry()
     fs_read.register_all(reg)
@@ -217,6 +230,10 @@ def build_default_registry(include_media: bool = True) -> ToolRegistry:
     office_docs.register_all(reg)
     skills.register_all(reg)
     agent_utils.register_all(reg)
+    mcp_client.register_all(reg)
+    lsp.register_all(reg)
+    subagents.register_all(reg)
+    browser.register_all(reg)
     if include_media:
         from localagent.tools import media_tools
 

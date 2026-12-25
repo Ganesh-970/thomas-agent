@@ -53,6 +53,12 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
 - **Reusable Skills (GitHub Adapter) & Claude Code–Parity Extras**:
   - Load local `skills/<name>/SKILL.md` skills (`/skills`, `/skill use <name>`) or explicitly adapt a skill from GitHub (`/skill install <github_url_or_owner/repo>`).
   - Built-in **task checklist** (`todo_write` / `todo_read` / `/tasks`), **persistent local memory** (`remember` / `recall` / `/memory`), and optional toggleable **URL reader** (`/web on|off`, **OFF by default** for strict offline privacy).
+- **MCP, Hooks, Subagents, LSP & Opt-In Browser Automation**:
+  - **MCP (`stdio` JSON-RPC 2.0)**: Configure `[mcp_servers.<name>]` in `config/localagent.toml` and connect with `/mcp connect <name>` to mount external tools into `ToolRegistry` (with approval previews).
+  - **Hooks**: Run local shell commands on `pre_prompt`, `pre_tool` (non-zero blocks tool), `post_tool`, `post_turn`, and `on_error` via `[[hooks]]` or `/hooks add <event> <cmd>`.
+  - **Subagents**: Delegate focused tasks to isolated child runtimes via `run_subagent` or `/subagent <research|docs|coder> <task>` (recursion-capped).
+  - **LSP / Code Intelligence**: Local stdio JSON-RPC client for `pyright-langserver`, `typescript-language-server`, `rust-analyzer`, `gopls`, `clangd` (`lsp_goto_definition`, `lsp_find_references`, `lsp_hover`, `lsp_diagnostics` with offline **Python AST fallback**).
+  - **Local Browser Automation**: Playwright toolset (`browser_open`, `browser_click`, `browser_type`, `browser_read`, `browser_screenshot`) gated behind **`/browser on|off`** (**OFF by default**; optional extra: `uv pip install -e ".[browser]" && playwright install chromium`).
 - **Local Photo Editing (`Safe GPU Swap`)**: Instruction-based offline photo editing (`instruct-pix2pix` fp16 tuned for 4 GB VRAM, plus `FLUX.1 Kontext`, `OmniGen2`, and mask inpainting profiles for larger GPUs). Automatically probes VRAM/RAM, evicts the LLM if needed, runs with VAE tiling & attention slicing on low VRAM, saves to `media/` (and optional `--out` folder/file), and reloads the LLM afterward.
 
 ---
@@ -246,6 +252,11 @@ Then pull the image model(s) that match your VRAM:
 | `/skills` / `/skill <use\|install>` | List, activate, or import `SKILL.md` skills from GitHub |
 | `/tasks` / `/memory` | View active task checklist or persistent local memory |
 | `/web <on\|off>` | Toggle optional URL reading tool (`fetch_url`, OFF by default) |
+| `/mcp [connect name]` | List configured MCP servers or mount remote tools locally |
+| `/hooks [add event cmd]` | List or add lifecycle hooks (`pre_prompt`, `pre_tool`, `post_tool`, `post_turn`, `on_error`) |
+| `/subagent <role> <task>` | Run an isolated `research` / `docs` / `coder` child subagent |
+| `/lsp [diag path]` | List detected LSP servers or run offline syntax diagnostics |
+| `/browser <on\|off>` | Toggle optional local Playwright browser automation (OFF by default) |
 | `/edit <prompt> --img "<src>" [--out "<dest>"]` | Edit a local photo on GPU and optionally save to any file/folder |
 | `/image <prompt>` | Generate an image locally *(if a t2i model is installed)* |
 | `/media` | Check image readiness & list real saved outputs in `media/` |
