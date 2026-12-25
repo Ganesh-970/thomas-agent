@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/localagent-banner.jpg" alt="LocalAgent — Local AI Coding & Photo Editing Assistant" width="100%" />
+</p>
+
 # LocalAgent
 
 **A fully local, subscription-free, open-weight AI coding & photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, zero telemetry, and zero added content refusal layer.**

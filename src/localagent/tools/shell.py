@@ -141,13 +141,23 @@ async def _run_streaming_shell(
             proc.kill()
         except ProcessLookupError:
             pass
+        for t in (pump_out, pump_err):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(pump_out, pump_err, return_exceptions=True)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+        except Exception:
+            pass
     finally:
         if ctx.cancel_event.is_set():
             cancelled = True
         cancel_task.cancel()
+        await asyncio.gather(cancel_task, return_exceptions=True)
         for t in (pump_out, pump_err):
             if not t.done():
                 t.cancel()
+        await asyncio.gather(pump_out, pump_err, return_exceptions=True)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     # Shell commands may mutate files; clear stale FS cache safely
