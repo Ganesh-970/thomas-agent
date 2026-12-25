@@ -43,6 +43,22 @@ _ACTION_CODE_RE = re.compile(
     r"|[\w/\\.-]+\.(py|ts|tsx|js|jsx|rs|go|java|cpp|c|h|json|yaml|yml|toml|md|css|html|sh|ps1)\b",
     re.IGNORECASE,
 )
+_CREATIVE_RE = re.compile(
+    r"\b(story|stories|poem|poems|poetry|haiku|sonnet|essay|essays|fiction|novel|chapter|"
+    r"screenplay|script|dialogue|lyrics|song|monologue|creative\s+writing|write\s+a\s+tale)\b",
+    re.IGNORECASE,
+)
+_DOCS_RE = re.compile(
+    r"\b(technical\s+doc(?:ument(?:ation|s)?)?|api\s+doc(?:s|umentation)?|write\s+(?:a\s+)?readme|"
+    r"architecture\s+doc|design\s+doc|spec(?:ification)?|rfc|whitepaper|docstrings?|"
+    r"document\s+(?:this|the)\s+(?:code|api|module|project|file)|engineering\s+guide|reference\s+manual)\b",
+    re.IGNORECASE,
+)
+_DEEP_RE = re.compile(
+    r"\b(in\s+depth|detailed\s+explanation|long[- ]form|nuance|trade[- ]?offs?|compare\s+and\s+contrast|"
+    r"critically\s+analyze|comprehensive\s+(?:guide|overview|analysis)|summarize\s+(?:this|the)\s+long)\b",
+    re.IGNORECASE,
+)
 _THINKING_RE = re.compile(r"\b(think step by step|deeply analyze|reason carefully|prove|explain in detail)\b", re.IGNORECASE)
 
 
@@ -50,9 +66,10 @@ _THINKING_RE = re.compile(r"\b(think step by step|deeply analyze|reason carefull
 class RouteDecision:
     model: str
     qa_short_circuit: bool
-    task_kind: str  # qa | coding | architect | image_gen | image_edit
+    task_kind: str  # qa | coding | architect | image_gen | image_edit | creative | docs | deep
     reason: str
     is_complex: bool = False
+    profile: str = "default"  # default | deep | creative | docs
 
 
 def route_request(
@@ -123,6 +140,36 @@ def route_request(
             is_complex=False,
         )
 
+    if _CREATIVE_RE.search(text):
+        return RouteDecision(
+            model=override_model or cfg.models.default_fast,
+            qa_short_circuit=True,
+            task_kind="creative",
+            reason="creative writing profile (higher temp & vivid prose)",
+            is_complex=len(text) > 200,
+            profile="creative",
+        )
+
+    if _DOCS_RE.search(text):
+        return RouteDecision(
+            model=override_model or cfg.models.default_fast,
+            qa_short_circuit=not bool(_ACTION_CODE_RE.search(text) or _WIN_OR_UNIX_PATH_RE.search(text)),
+            task_kind="docs",
+            reason="technical documentation profile (structured Markdown)",
+            is_complex=True,
+            profile="docs",
+        )
+
+    if _DEEP_RE.search(text):
+        return RouteDecision(
+            model=cfg.models.default_architect if override_model == cfg.models.default_architect else (override_model or cfg.models.default_fast),
+            qa_short_circuit=False,
+            task_kind="deep",
+            reason="deep analysis profile (nuanced long-form reasoning)",
+            is_complex=True,
+            profile="deep",
+        )
+
     if _COMPLEX_CODE_RE.search(text) or len(text) > 900:
         return RouteDecision(
             model=override_model if override_model == cfg.models.default_architect else cfg.models.default_architect,
@@ -130,6 +177,7 @@ def route_request(
             task_kind="architect",
             reason="complex/multi-file task -> architect",
             is_complex=True,
+            profile="deep",
         )
 
     if _THINKING_RE.search(text):
@@ -139,6 +187,7 @@ def route_request(
             task_kind="coding",
             reason="explicit reasoning requested -> coder (thinking on)",
             is_complex=True,
+            profile="deep",
         )
 
     if _ACTION_CODE_RE.search(text) or _WIN_OR_UNIX_PATH_RE.search(text):

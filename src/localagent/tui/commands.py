@@ -23,6 +23,9 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/normal", "/normal", "Switch to Normal Mode (full read/write/shell/git)"),
     SlashCommand("/approve", "/approve", "Toggle auto-approve for non-destructive ops"),
     SlashCommand("/models", "/models [alias]", "List models or hot-swap (coder:fast, coder, architect)"),
+    SlashCommand("/style", "/style <auto|default|deep|creative|docs>", "Switch writing/reasoning profile & sampling"),
+    SlashCommand("/load", '/load "<path>"', "Load a long document/file into conversation context"),
+    SlashCommand("/docs", '/docs [path]', "Generate structured technical docs for a file or project"),
     SlashCommand("/edit", '/edit <prompt> --img "<src>" [--out "<dest>"]', "Edit a local photo on GPU and save verified output"),
     SlashCommand("/image", "/image <prompt>", "Generate a local image (if t2i model is installed)"),
     SlashCommand("/media", "/media", "Check image readiness & list real saved files in media/"),
@@ -69,6 +72,79 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
 
     if cmd == "/help":
         app.log_system(build_help_text())
+        return True
+
+    if cmd == "/style":
+        from localagent.runtime.profiles import PROFILES
+
+        if not arg:
+            cur = app.runtime.profile_override or "auto"
+            lines = [f"Active style profile: {cur}"]
+            for p in PROFILES.values():
+                lines.append(f"  {p.name:<10} temp={p.temperature} max_tok={p.max_tokens} — {p.description}")
+            lines.append("  auto       auto-detects creative / docs / deep / default per prompt")
+            app.log_system("\n".join(lines))
+            return True
+        choice = arg.lower().strip()
+        if choice == "auto":
+            app.runtime.profile_override = None
+            app.log_system("Style set to AUTO (detects deep / creative / docs / default).")
+        elif choice in PROFILES:
+            app.runtime.profile_override = choice
+            p = PROFILES[choice]
+            app.log_system(f"Style set to '{choice}' (temp={p.temperature}, top_p={p.top_p}, max_tokens={p.max_tokens}).")
+        else:
+            app.log_system(f"Unknown style '{choice}'. Choose: auto, default, deep, creative, docs.")
+        return True
+
+    if cmd == "/load":
+        if not arg:
+            app.log_system('Usage: /load "C:\\full\\path\\to\\file.txt"')
+            return True
+        from localagent.runtime.context_manager import read_text_for_context
+
+        target = Path(arg.strip('"').strip("'")).expanduser()
+        if not target.is_absolute():
+            target = (app.runtime.cwd / target).resolve()
+        if not target.is_file():
+            app.log_system(f"File not found: {target}")
+            return True
+        raw_text = target.read_text(encoding="utf-8", errors="replace")
+        snippet, was_trunc, est_tok = read_text_for_context(raw_text)
+        msg = f"[Loaded local file into context: {target} (~{est_tok} tokens{' , middle trimmed' if was_trunc else ''})]\n\n{snippet}"
+        app.runtime.history.append({"role": "user", "content": msg})
+        if app.runtime.session_id:
+            await app.runtime.store.append_message(app.runtime.session_id, "user", msg)
+        app.log_system(f"Loaded '{target.name}' into context (~{est_tok} tokens). Ask any question about it!")
+        return True
+
+    if cmd == "/docs":
+        import asyncio as _asyncio
+
+        from localagent.runtime.context_manager import read_text_for_context
+
+        target = Path(arg.strip('"').strip("'")).expanduser() if arg else app.runtime.cwd
+        if not target.is_absolute():
+            target = (app.runtime.cwd / target).resolve()
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        if target.is_file():
+            raw_text = target.read_text(encoding="utf-8", errors="replace")
+            snippet, _, _ = read_text_for_context(raw_text, max_chars=24000)
+            prompt = f"Write detailed technical documentation for `{target.name}`:\n\n```\n{snippet}\n```"
+        elif target.is_dir():
+            scan = await app.runtime.registry.execute_one(ctx, "project_scan", {"path": str(target)})
+            tree = await app.runtime.registry.execute_one(ctx, "tree", {"path": str(target), "max_depth": 3})
+            prompt = (
+                f"Write comprehensive technical documentation for the project at `{target}`.\n"
+                f"Project scan: {scan.get('result')}\n\n"
+                f"Directory tree:\n```\n{tree.get('result', {}).get('tree_text', '')}\n```"
+            )
+        else:
+            app.log_system(f"Path not found: {target}")
+            return True
+        app._active_task = _asyncio.create_task(
+            app.runtime.run_turn(prompt, app._emit_event, override_profile="docs")
+        )
         return True
 
     if cmd == "/pet":

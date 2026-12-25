@@ -80,6 +80,8 @@ class LocalLLMClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
+        top_p: float = 0.9,
+        repeat_penalty: float = 1.02,
         max_tokens: int = 4096,
     ) -> AsyncIterator[StreamChunk]:
         """Yield SSE deltas immediately as llama-server emits them."""
@@ -89,6 +91,8 @@ class LocalLLMClient:
             "stream": True,
             "cache_prompt": True,
             "temperature": temperature,
+            "top_p": top_p,
+            "repeat_penalty": repeat_penalty,
             "max_tokens": max_tokens,
             "stream_options": {"include_usage": True},
         }
@@ -144,6 +148,8 @@ class LocalLLMClient:
         on_token: Any = None,
         on_thinking: Any = None,
         temperature: float = 0.2,
+        top_p: float = 0.9,
+        repeat_penalty: float = 1.02,
         max_tokens: int = 4096,
     ) -> CompletedTurn:
         """Stream chat while assembling deltas, tool calls, TTFT, and tok/s metrics."""
@@ -160,6 +166,8 @@ class LocalLLMClient:
             messages=messages,
             tools=tools,
             temperature=temperature,
+            top_p=top_p,
+            repeat_penalty=repeat_penalty,
             max_tokens=max_tokens,
         ):
             if chunk.thinking:

@@ -73,12 +73,16 @@ def build_llama_server_cmd(
     binary = llama_server_bin or find_binary("llama-server", cfg) or "llama-server"
     srv = cfg.server
 
+    eff_ctx = srv.ctx_size
+    if not (embedding or rerank) and hw.effective_gpu_memory_gb >= 12.0:
+        eff_ctx = max(eff_ctx, 32768)
+
     args: list[str] = [
         binary,
         "-m", str(model_path),
         "--host", srv.host,
         "--port", port_expr,
-        "-c", str(2048 if (embedding or rerank) else srv.ctx_size),
+        "-c", str(2048 if (embedding or rerank) else eff_ctx),
         "--threads", str(max(2, hw.cpu_count // 2)),
         "--jinja",
     ]

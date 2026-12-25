@@ -12,10 +12,12 @@ from typing import Any
 
 from localagent.config import LocalAgentConfig
 from localagent.runtime.cache import SessionCache
+from localagent.runtime.context_manager import compact_history
 from localagent.runtime.events import AgentEvent
 from localagent.runtime.llm_client import LocalLLMClient
 from localagent.runtime.modes import AgentMode
 from localagent.runtime.permissions import PermissionManager
+from localagent.runtime.profiles import get_profile
 from localagent.runtime.prompts import build_system_prompt
 from localagent.runtime.router import route_request
 from localagent.runtime.session import SessionStore
@@ -147,6 +149,7 @@ class AgentRuntime:
         self.session_id: str | None = None
         self.history: list[dict[str, Any]] = []
         self.project_summary: str | None = None
+        self.profile_override: str | None = None  # None = auto | default | deep | creative | docs
         self.cancel_event = asyncio.Event()
         self.last_metrics: dict[str, Any] = {}
 
@@ -221,6 +224,7 @@ class AgentRuntime:
         *,
         override_model: str | None = None,
         attached_images: list[str] | None = None,
+        override_profile: str | None = None,
     ) -> dict[str, Any]:
         """Execute one full user turn with immediate <50ms preparing event and streaming."""
         self.cancel_event.clear()
@@ -327,6 +331,7 @@ class AgentRuntime:
             t2i_ok = self.media_orchestrator.readiness("t2i")["ready"]
             edit_ok = self.media_orchestrator.readiness("edit")["ready"]
             media_status = f"t2i={'ready' if t2i_ok else 'NOT installed'}, edit={'ready' if edit_ok else 'NOT installed'}"
+        profile = get_profile(override_profile or self.profile_override or route.profile)
         sys_prompt = build_system_prompt(
             app_name=self.cfg.app.name,
             cwd=str(self.cwd),
@@ -334,6 +339,7 @@ class AgentRuntime:
             project_summary=proj_summary,
             qa_mode=route.qa_short_circuit,
             media_status=media_status,
+            profile_addon=profile.system_addon if profile.name != "default" else None,
         )
 
         focused = _MEDIA_FOCUSED_TOOLS if route.task_kind in {"image_edit", "image_gen"} else None
@@ -359,7 +365,20 @@ class AgentRuntime:
                 await emit(AgentEvent("status", {"message": "Cancelled by user."}))
                 break
 
-            messages = [{"role": "system", "content": sys_prompt}, *self.history]
+            effective_history, was_compacted = compact_history(
+                self.history,
+                ctx_size=self.cfg.server.ctx_size,
+                reserve_output_tokens=min(profile.max_tokens, 4096),
+                keep_recent=8,
+            )
+            if was_compacted and step == 0:
+                await emit(
+                    AgentEvent(
+                        "status",
+                        {"message": f"Long context compacted to stay within {self.cfg.server.ctx_size} tokens."},
+                    )
+                )
+            messages = [{"role": "system", "content": sys_prompt}, *effective_history]
             try:
                 completed = await self.llm.complete_streaming(
                     model=chosen_model,
@@ -367,6 +386,10 @@ class AgentRuntime:
                     tools=tools_schema,
                     on_token=_on_token,
                     on_thinking=_on_thinking,
+                    temperature=profile.temperature,
+                    top_p=profile.top_p,
+                    repeat_penalty=profile.repeat_penalty,
+                    max_tokens=profile.max_tokens,
                 )
             except asyncio.CancelledError:
                 await emit(AgentEvent("status", {"message": "Cancelled."}))

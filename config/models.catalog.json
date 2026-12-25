@@ -3,6 +3,19 @@
   "llm_models": [
     {
       "alias": "coder",
+      "name": "Qwen3-8B Abliterated (Long Context + Creative + Docs)",
+      "family": "qwen3-abliterated",
+      "repo": "bartowski/Qwen3-8B-abliterated-GGUF",
+      "filename": "Qwen3-8B-abliterated-Q4_K_M.gguf",
+      "vram_gb": 6.0,
+      "min_ram_gb": 12,
+      "recommended_tier": "medium",
+      "supports_thinking": true,
+      "supports_tools": true,
+      "description": "Stronger all-rounder for long context, nuanced language, creative writing, and technical documentation (8 GB+ VRAM recommended)."
+    },
+    {
+      "alias": "coder",
       "name": "Qwen2.5-Coder-7B-Instruct Abliterated",
       "family": "qwen-coder-abliterated",
       "repo": "bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF",

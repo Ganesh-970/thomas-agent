@@ -32,6 +32,11 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
   - Animated task loader (spinner, sliding progress bar, `COMPLEX` badge, elapsed timer, tool count, `Esc` cancel).
   - Inline JSON tool-call recovery (`{"name": ..., "arguments": ...}`, `<tool_call>`, fenced JSON) so even 3B local models execute real tools instead of dumping raw JSON.
   - Strict runtime honesty guard verifying real disk writes before claiming a file or image was saved.
+- **Long Context, Nuanced Reasoning, Creative Writing & Technical Docs**:
+  - Adaptive context window (`16K` on 4 GB VRAM with `q8_0` KV cache, auto-scales to **`32K`** on `>= 12 GB` VRAM) + **automatic rolling context compaction** so long chats never overflow.
+  - Specialist prompt + sampling profiles: `default`, **`deep`** (nuanced long-form analysis), **`creative`** (stories, poems, essays — `temp=0.8`, `top_p=0.93`, `repeat_penalty=1.08`), and **`docs`** (structured technical documentation with `/docs [path]`).
+  - Auto-detected per prompt, or switch manually with **`/style <auto|default|deep|creative|docs>`** and inject large documents with **`/load "<path>"`**.
+  - *(Honest note: profiles and longer context windows significantly improve structure and output length on the 3B model, while deeper frontier-level nuance scales with larger open-weight models like `Qwen3-8B` / `14B` / `32B` in `config/models.catalog.json`.)*
 - **Local Photo Editing (`Safe GPU Swap`)**: Instruction-based offline photo editing (`instruct-pix2pix` fp16 tuned for 4 GB VRAM, plus `FLUX.1 Kontext`, `OmniGen2`, and mask inpainting profiles for larger GPUs). Automatically probes VRAM/RAM, evicts the LLM if needed, runs with VAE tiling & attention slicing on low VRAM, saves to `media/` (and optional `--out` folder/file), and reloads the LLM afterward.
 
 ---
@@ -144,6 +149,9 @@ uv pip install --python .venv\Scripts\python.exe -e ".[edit]" "diffusers>=0.32.0
 | `/plan` / `/normal` | Switch between read-only Plan Mode and full Normal Mode |
 | `/approve` | Toggle auto-approve for non-destructive edits/commands |
 | `/models [alias]` | Open interactive model picker modal or hot-swap (`coder:fast`, `coder`, `architect`) |
+| `/style <auto\|default\|deep\|creative\|docs>` | Switch reasoning / creative writing / technical docs profile & sampling |
+| `/load "<path>"` | Load a large text/code/markdown file into conversation context with token estimate |
+| `/docs [path]` | Generate structured Markdown technical docs for a file or project |
 | `/edit <prompt> --img "<src>" [--out "<dest>"]` | Edit a local photo on GPU and optionally save to any file/folder |
 | `/image <prompt>` | Generate an image locally *(if a t2i model is installed)* |
 | `/media` | Check image readiness & list real saved outputs in `media/` |
