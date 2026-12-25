@@ -1,0 +1,26 @@
+{
+  "name": "localagent-vscode",
+  "displayName": "LocalAgent Companion",
+  "description": "Connect VS Code to your local LocalAgent server (TUI, Web UI, ask about selection, and bench).",
+  "version": "0.1.0",
+  "publisher": "localagent",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other", "Programming Languages"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "localagent.openTui", "title": "LocalAgent: Open Terminal UI" },
+      { "command": "localagent.openWeb", "title": "LocalAgent: Open Web UI" },
+      { "command": "localagent.askSelection", "title": "LocalAgent: Send Selection to LocalAgent" },
+      { "command": "localagent.bench", "title": "LocalAgent: Run /bench" }
+    ],
+    "configuration": {
+      "title": "LocalAgent",
+      "properties": {
+        "localagent.webUrl": { "type": "string", "default": "http://127.0.0.1:8091", "description": "LocalAgent Web API URL (localhost only)." },
+        "localagent.executable": { "type": "string", "default": "localagent", "description": "Path to localagent CLI." }
+      }
+    }
+  }
+}

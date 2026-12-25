@@ -182,6 +182,13 @@ class AgentRuntime:
         self.session_id = await self.store.create_session(self.cwd, self.mode.value, self.active_model)
 
     async def shutdown(self) -> None:
+        from localagent.tools.browser import close_browser
+        from localagent.tools.lsp import close_all_lsp
+        from localagent.tools.mcp_client import get_mcp_manager
+
+        await close_browser()
+        await close_all_lsp()
+        await get_mcp_manager().close_all()
         await self.llm.aclose()
         await self.store.close()
 

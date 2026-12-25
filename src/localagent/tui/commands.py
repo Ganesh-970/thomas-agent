@@ -38,7 +38,15 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/hooks", "/hooks [add event cmd]", "List or add local lifecycle hooks (pre_tool, post_tool, etc.)"),
     SlashCommand("/subagent", "/subagent <research|docs|coder> <task>", "Run an isolated child subagent task"),
     SlashCommand("/lsp", "/lsp [diag path]", "List local LSP servers or run offline syntax diagnostics"),
-    SlashCommand("/browser", "/browser <on|off>", "Toggle local Playwright browser automation (OFF by default)"),
+    SlashCommand("/browser", "/browser <on|show|off>", "Toggle local Playwright browser (headless/visible/off)"),
+    SlashCommand("/vscode", "/vscode [open]", "Inspect VS Code companion ext or open workspace in VS Code"),
+    SlashCommand("/audit", "/audit [path]", "Run automated local security audit on workspace"),
+    SlashCommand("/index", "/index [query]", "Build AST symbol index & import dependency graph"),
+    SlashCommand("/metrics", "/metrics", "Show agent observability (runs, tokens, errors, latency)"),
+    SlashCommand("/voice", "/voice [say text]", "Check local TTS/STT or speak a short message offline"),
+    SlashCommand("/gh", "/gh <issues|prs|ci>", "Inspect GitHub issues, PRs, or CI status via gh CLI"),
+    SlashCommand("/sandbox", "/sandbox [cmd]", "Check Docker sandbox status or run isolated command"),
+    SlashCommand("/remote", "/remote", "Show local bearer token setup for opt-in remote monitoring"),
     SlashCommand("/edit", '/edit <prompt> --img "<src>" [--out "<dest>"]', "Edit a local photo on GPU and save verified output"),
     SlashCommand("/image", "/image <prompt>", "Generate a local image (if t2i model is installed)"),
     SlashCommand("/media", "/media", "Check image readiness & list real saved files in media/"),
@@ -371,16 +379,108 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
         from localagent.tools.browser import is_browser_enabled, set_browser_enabled
 
         if arg.lower() == "on":
-            set_browser_enabled(True)
-            app.log_system("Local Playwright browser automation ENABLED (`/browser off` to disable).")
+            set_browser_enabled(True, headless=True)
+            app.log_system("Local Playwright browser ENABLED (headless). `/browser off` to disable.")
+        elif arg.lower() == "show":
+            set_browser_enabled(True, headless=False)
+            app.log_system("Local Playwright browser ENABLED (visible window). `/browser off` to disable.")
         elif arg.lower() == "off":
             set_browser_enabled(False)
             app.log_system("Local browser automation DISABLED (strict offline mode).")
         else:
             app.log_system(
                 f"Browser automation is {'ON' if is_browser_enabled() else 'OFF'}. "
-                "Use `/browser on|off`. (Optional install: uv pip install -e '.[browser]' && playwright install chromium)"
+                "Use `/browser on|show|off`. (Optional: uv pip install -e '.[browser]' && playwright install chromium)"
             )
+        return True
+
+    if cmd == "/vscode":
+        import shutil
+        import subprocess
+
+        ext_dir = app.cfg.project_root / "vscode-localagent"
+        if arg.lower() == "open" and shutil.which("code"):
+            subprocess.Popen(["code", str(app.runtime.cwd)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            app.log_system(f"Opened {app.runtime.cwd} in VS Code.")
+            return True
+        app.log_system(
+            f"VS Code companion extension: {ext_dir}\n"
+            f"VS Code CLI detected: {bool(shutil.which('code'))}\n"
+            "Run `/vscode open` to open the active workspace in VS Code."
+        )
+        return True
+
+    if cmd == "/audit":
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        res = await app.runtime.registry.execute_one(ctx, "security_audit", {"path": arg or "."})
+        if res.get("ok"):
+            r = res["result"]
+            lines = [f"Security audit: {r['files_scanned']} files scanned · {r['total_findings']} finding(s) {r['by_severity']}"]
+            for f in r["findings"][:12]:
+                lines.append(f"  [{f['severity'].upper()}] {f['file']}:{f['line']} ({f['rule']}) — {f['fix']}")
+            app.log_system("\n".join(lines))
+        else:
+            app.log_error(str(res.get("error")))
+        return True
+
+    if cmd == "/index":
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        res = await app.runtime.registry.execute_one(ctx, "codebase_index", {"query": arg} if arg else {})
+        if res.get("ok"):
+            r = res["result"]
+            lines = [f"AST Index: {r['files_indexed']} Python files · {len(r['symbols'])} matching symbols"]
+            for s in r["symbols"][:15]:
+                lines.append(f"  {s['kind']:<8} {s['name']} ({s['file']}:{s['line']})")
+            app.log_system("\n".join(lines))
+        else:
+            app.log_error(str(res.get("error")))
+        return True
+
+    if cmd == "/metrics":
+        from localagent.runtime.observability import get_observer
+
+        s = get_observer().summary()
+        lines = [f"Observability: {s['total_runs']} runs ({s['ok_runs']} ok, {s['error_runs']} err) · {s['total_tokens']} tokens"]
+        for r in s["recent"][-8:]:
+            lines.append(f"  [{r['agent']}] {r['model']} · {r['elapsed_ms']}ms · {'OK' if r['ok'] else 'ERR'} — {r['task']}")
+        app.log_system("\n".join(lines))
+        return True
+
+    if cmd == "/voice":
+        from localagent.runtime.voice import speak_text, voice_capabilities
+
+        if arg.startswith("say "):
+            ok = await speak_text(arg[4:].strip())
+            app.log_system("Spoke message locally." if ok else "Local TTS unavailable.")
+            return True
+        app.log_system(f"Voice capabilities: {voice_capabilities()} · Use `/voice say <text>`")
+        return True
+
+    if cmd == "/gh":
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        sub = arg.lower().strip() or "issues"
+        tool = {"issues": "gh_issues", "prs": "gh_prs", "ci": "gh_ci_status"}.get(sub, "gh_issues")
+        res = await app.runtime.registry.execute_one(ctx, tool, {})
+        app.log_system(str(res.get("result") or res.get("error"))[:4000])
+        return True
+
+    if cmd == "/sandbox":
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        if not arg:
+            res = await app.runtime.registry.execute_one(ctx, "sandbox_status", {})
+        else:
+            res = await app.runtime.registry.execute_one(ctx, "sandbox_run", {"command": arg})
+        app.log_system(str(res.get("result") or res.get("error"))[:4000])
+        return True
+
+    if cmd == "/remote":
+        from localagent.web.remote import ensure_remote_token
+
+        tok = ensure_remote_token(app.cfg.data_path)
+        app.log_system(
+            f"Remote access token saved in {app.cfg.data_path / 'remote_token.txt'} (len={len(tok)}).\n"
+            "Start with `localagent web` behind a VPN/Tailscale/SSH tunnel for secure access from another device."
+        )
         return True
 
     if cmd == "/pet":

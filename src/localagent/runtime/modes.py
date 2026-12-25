@@ -41,7 +41,18 @@ PLAN_MODE_TOOLS: frozenset[str] = frozenset(
         "lsp_goto_definition",
         "lsp_find_references",
         "lsp_hover",
+        "lsp_document_symbols",
+        "mcp_read_resource",
         "browser_read",
+        "db_schema",
+        "db_explain",
+        "codebase_index",
+        "sandbox_status",
+        "security_audit",
+        "gh_issues",
+        "gh_prs",
+        "gh_ci_status",
+        "inspect_screenshot",
     }
 )
 

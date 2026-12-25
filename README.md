@@ -59,6 +59,15 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
   - **Subagents**: Delegate focused tasks to isolated child runtimes via `run_subagent` or `/subagent <research|docs|coder> <task>` (recursion-capped).
   - **LSP / Code Intelligence**: Local stdio JSON-RPC client for `pyright-langserver`, `typescript-language-server`, `rust-analyzer`, `gopls`, `clangd` (`lsp_goto_definition`, `lsp_find_references`, `lsp_hover`, `lsp_diagnostics` with offline **Python AST fallback**).
   - **Local Browser Automation**: Playwright toolset (`browser_open`, `browser_click`, `browser_type`, `browser_read`, `browser_screenshot`) gated behind **`/browser on|off`** (**OFF by default**; optional extra: `uv pip install -e ".[browser]" && playwright install chromium`).
+- **VS Code, Platform & Security Extensions**:
+  - **VS Code Companion** (`vscode-localagent/`): Command palette actions to open TUI/Web UI, send selected code to LocalAgent, and run `/bench` (plus `/vscode open`).
+  - **Database Assistant**: `db_schema`, `db_query` (approval required for writes), and `db_explain` for local SQLite databases.
+  - **Codebase Indexing**: `codebase_index` & `/index [query]` building AST symbol indexes and import dependency graphs.
+  - **Docker Sandboxing**: `sandbox_status` & `sandbox_run` (`/sandbox <cmd>`) running untrusted commands in isolated `--network=none` containers.
+  - **Automated Security Auditing**: `security_audit` & `/audit` scanning for hardcoded secrets, `eval`/`exec`, `shell=True`, unsafe `pickle`/`yaml.load`, SQL f-strings, and weak hashes.
+  - **GitHub Workflow**: `gh_issues`, `gh_prs`, `gh_ci_status` (`/gh <issues|prs|ci>`) via `gh` CLI.
+  - **Visual Debugging**: `inspect_screenshot` inspecting UI screenshot dimensions, brightness, contrast, and blank-screen checks.
+  - **Agent Observability, Voice & Remote Access**: `/metrics` (per-agent runs/tokens/errors/latency), `/voice [say text]` (offline OS TTS + optional `faster-whisper` STT check), and `/remote` (persistent bearer token for opt-in VPN/SSH remote monitoring).
 - **Local Photo Editing (`Safe GPU Swap`)**: Instruction-based offline photo editing (`instruct-pix2pix` fp16 tuned for 4 GB VRAM, plus `FLUX.1 Kontext`, `OmniGen2`, and mask inpainting profiles for larger GPUs). Automatically probes VRAM/RAM, evicts the LLM if needed, runs with VAE tiling & attention slicing on low VRAM, saves to `media/` (and optional `--out` folder/file), and reloads the LLM afterward.
 
 ---
@@ -256,7 +265,15 @@ Then pull the image model(s) that match your VRAM:
 | `/hooks [add event cmd]` | List or add lifecycle hooks (`pre_prompt`, `pre_tool`, `post_tool`, `post_turn`, `on_error`) |
 | `/subagent <role> <task>` | Run an isolated `research` / `docs` / `coder` child subagent |
 | `/lsp [diag path]` | List detected LSP servers or run offline syntax diagnostics |
-| `/browser <on\|off>` | Toggle optional local Playwright browser automation (OFF by default) |
+| `/browser <on\|show\|off>` | Toggle optional local Playwright browser automation (headless/visible/off) |
+| `/vscode [open]` | Inspect VS Code companion extension or open workspace in VS Code |
+| `/audit [path]` | Run automated local static security audit |
+| `/index [query]` | Build AST symbol index & import dependency graph |
+| `/metrics` | View agent observability (runs, tokens, errors, latency) |
+| `/voice [say text]` | Check offline TTS/STT or speak a short status message |
+| `/gh <issues\|prs\|ci>` | View GitHub issues, PRs, or CI runs via `gh` CLI |
+| `/sandbox [cmd]` | Check Docker sandbox or run an isolated `--network=none` command |
+| `/remote` | Generate/show local bearer token for opt-in remote access |
 | `/edit <prompt> --img "<src>" [--out "<dest>"]` | Edit a local photo on GPU and optionally save to any file/folder |
 | `/image <prompt>` | Generate an image locally *(if a t2i model is installed)* |
 | `/media` | Check image readiness & list real saved outputs in `media/` |
