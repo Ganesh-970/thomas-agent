@@ -116,22 +116,94 @@ Remove-Item "$env:TEMP\llama_main.zip", "$env:TEMP\llama_rt.zip" -Force
 ```
 *(For macOS/Linux/AMD/Vulkan, grab the matching release archive from [ggml-org/llama.cpp Releases](https://github.com/ggml-org/llama.cpp/releases) and place `llama-server` in `./bin/` or on `PATH`.)*
 
-### 4. Download a local coding model
-For **4 GB VRAM** (fast, ~2 GB):
+### 4. Download a local coding & reasoning model (by VRAM tier)
+
+Pick the row that matches your GPU VRAM (or Apple Silicon unified memory). Copy and run the matching command(s):
+
+| VRAM / Unified Memory | Recommended `coder` | Optional `architect` (planner/reasoning) | Est. Size |
+|---|---|---|---|
+| **4 GB VRAM** *(e.g. RTX 3050 Laptop)* | `Qwen2.5-Coder-3B-Instruct Q4_K_M` | *(reuses `coder`)* | ~2.0 GB |
+| **6–8 GB VRAM** *(e.g. RTX 3060/4060)* | `Qwen2.5-Coder-7B-Instruct Q4_K_M` or `Qwen3-8B Q4_K_M` | *(reuses `coder`)* | ~4.7–5.5 GB |
+| **12–16 GB VRAM** *(e.g. RTX 3060 12GB / 4070 Ti)* | `Qwen2.5-Coder-14B-Instruct Q4_K_M` | `DeepSeek-R1-Distill-Qwen-14B Q4_K_M` | ~9–10 GB each |
+| **24 GB+ VRAM / Unified** *(e.g. RTX 3090/4090, M-series Pro/Max)* | `Qwen3-Coder-30B-A3B-Instruct Q4_K_M` (MoE) | `DeepSeek-R1-Distill-Qwen-32B Q4_K_M` | ~19–21 GB each |
+
+**4 GB VRAM (fast daily driver):**
 ```powershell
 .venv\Scripts\localagent.exe pull Qwen/Qwen2.5-Coder-3B-Instruct-GGUF --file qwen2.5-coder-3b-instruct-q4_k_m.gguf --alias coder
 ```
-For **8–24 GB+ VRAM**, check `config/models.catalog.json` for standard 7B / 8B / 14B / 30B-A3B / 32B open-weight GGUF options.
 
-### 5. *(Optional)* Enable local offline photo editing (4 GB VRAM)
+**6–8 GB VRAM (stronger coding or all-rounder for long context, creative writing & docs):**
 ```powershell
-# PyTorch CUDA 12.4 + Diffusers editing stack
+# Coding-focused (7B)
+.venv\Scripts\localagent.exe pull Qwen/Qwen2.5-Coder-7B-Instruct-GGUF --file qwen2.5-coder-7b-instruct-q4_k_m.gguf --alias coder
+
+# Or all-rounder (8B — great for creative writing, nuanced Q&A & technical docs)
+.venv\Scripts\localagent.exe pull Qwen/Qwen3-8B-GGUF --file Qwen3-8B-Q4_K_M.gguf --alias coder
+```
+
+**12–16 GB VRAM (dedicated `coder` + `architect` reasoning pair):**
+```powershell
+.venv\Scripts\localagent.exe pull Qwen/Qwen2.5-Coder-14B-Instruct-GGUF --file qwen2.5-coder-14b-instruct-q4_k_m.gguf --alias coder
+.venv\Scripts\localagent.exe pull bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF --file DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf --alias architect
+```
+
+**24 GB+ VRAM / Apple Silicon unified memory (flagship local pair):**
+```powershell
+.venv\Scripts\localagent.exe pull unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF --file Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf --alias coder
+.venv\Scripts\localagent.exe pull bartowski/DeepSeek-R1-Distill-Qwen-32B-GGUF --file DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf --alias architect
+```
+
+**Optional — Resident local RAG models (works on all tiers, ~1.8 GB total):**
+```powershell
+.venv\Scripts\localagent.exe pull Qwen/Qwen3-Embedding-0.6B-GGUF --file Qwen3-Embedding-0.6B-Q8_0.gguf --alias embed
+.venv\Scripts\localagent.exe pull mradermacher/Qwen3-Reranker-0.6B-GGUF --file Qwen3-Reranker-0.6B.Q8_0.gguf --alias rerank
+```
+
+### 5. *(Optional)* Enable local offline photo editing & image generation (by VRAM tier)
+
+First install the Python media/edit backend (example for NVIDIA **CUDA 12.4**; use the matching PyTorch wheel for macOS MPS or AMD ROCm):
+```powershell
 uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu124
 uv pip install --python .venv\Scripts\python.exe -e ".[edit]" "diffusers>=0.32.0" "transformers>=4.48.0" "accelerate>=1.2.0" "safetensors>=0.4.5" "sentencepiece>=0.2.0"
+```
 
-# Compact fp16 safetensors (~2.1 GB) into models/instruct-pix2pix/
+Then pull the image model(s) that match your VRAM:
+
+| VRAM / Unified Memory | Photo Editing (`edit` / `compose` / `inpaint`) | Text-to-Image (`t2i`, optional) | Notes |
+|---|---|---|---|
+| **4–6 GB VRAM** | `timbrooks/instruct-pix2pix` *(fp16, ~2.1 GB)* | `FLUX.2 Klein 4B` *(quantized via `sd-cli`)* | Auto-enables VAE tiling, attention slicing & CPU offload |
+| **8–12 GB VRAM** | `timbrooks/instruct-pix2pix` *(fp16, 768px)* | `FLUX.2 Klein 4B` or `FLUX.2 Klein 9B` | Faster multi-step editing & higher resolution |
+| **16–24 GB+ VRAM / Unified** | `FLUX.1 Kontext [dev]` (12B), `OmniGen2` (1–4 refs), `FLUX.1 Fill [dev]` | `FLUX.2 Klein 9B` or `FLUX.1 [dev]` | Safe GPU Swap evicts LLM during batches & reloads after |
+
+**4–8 GB VRAM — Compact `instruct-pix2pix` photo editor (`fp16` safetensors, ~2.1 GB):**
+```powershell
 .venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('timbrooks/instruct-pix2pix', local_dir=r'.\models\instruct-pix2pix', allow_patterns=['model_index.json','feature_extractor/preprocessor_config.json','scheduler/*','tokenizer/*','text_encoder/config.json','text_encoder/model.fp16.safetensors','unet/config.json','unet/diffusion_pytorch_model.fp16.safetensors','vae/config.json','vae/diffusion_pytorch_model.fp16.safetensors'])"
 ```
+
+**8–12 GB+ VRAM — Text-to-image (`FLUX.2 Klein 4B` or `9B`):**
+```powershell
+# Fast default (4B)
+.venv\Scripts\localagent.exe pull black-forest-labs/FLUX.2-klein-4B --alias flux2-klein-4b
+
+# Higher detail (9B, 12 GB+ VRAM recommended)
+.venv\Scripts\localagent.exe pull black-forest-labs/FLUX.2-klein-9B --alias flux2-klein-9b
+```
+
+**16–24 GB+ VRAM / Unified — Advanced editing, multi-image composition & inpainting:**
+```powershell
+# Instruction-based editing with high consistency (12B)
+.venv\Scripts\localagent.exe pull black-forest-labs/FLUX.1-Kontext-dev --alias flux1-kontext-dev
+
+# Multi-image composition (1–4 reference images, recommended guidance 1.2–2.0)
+.venv\Scripts\localagent.exe pull OmniGen2/OmniGen2 --alias omnigen2
+
+# Mask-based inpainting / outpainting
+.venv\Scripts\localagent.exe pull black-forest-labs/FLUX.1-Fill-dev --alias flux-fill-dev
+
+# High-quality text-to-image
+.venv\Scripts\localagent.exe pull black-forest-labs/FLUX.1-dev --alias flux1-dev
+```
+*(Update `default_edit_model` / `default_t2i_model` in `config/localagent.toml` to switch which model runs by default; gated Hugging Face repos require accepting their license and logging in with `hf auth login` once.)*
 
 ### 6. Verify everything in a **new** terminal
 ```powershell
