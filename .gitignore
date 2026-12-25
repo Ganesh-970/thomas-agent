@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Node / WebUI
+webui/node_modules/
+webui/dist/
+
+# Runtime local data, binaries, models & media
+bin/
+data/
+media/*
+!media/.gitkeep
+models/
+*.gguf
+*.safetensors
+*.bin
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

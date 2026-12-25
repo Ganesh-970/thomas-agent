@@ -1,0 +1,37 @@
+# Runtime llama-swap config template rendered by localagent.server.config_gen
+healthCheckTimeout: {{ health_check_timeout }}
+logLevel: info
+startPort: 10001
+
+groups:
+  llm:
+    swap: true
+    exclusive: false
+    members:
+      - coder
+      - "coder:fast"
+      - architect
+      - "architect:fast"
+  rag:
+    swap: false
+    exclusive: false
+    persistent: true
+    members:
+      - embed
+      - rerank
+
+models:
+{% for alias, cfg in models.items() %}
+  "{{ alias }}":
+    cmd: |
+      {{ cfg.cmd }}
+    proxy: "http://127.0.0.1:${PORT}"
+    checkEndpoint: /health
+    ttl: {{ cfg.ttl }}
+{% if cfg.aliases %}
+    aliases:
+{% for a in cfg.aliases %}
+      - "{{ a }}"
+{% endfor %}
+{% endif %}
+{% endfor %}

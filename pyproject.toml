@@ -1,0 +1,84 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "localagent"
+version = "0.1.0"
+description = "Fully local, subscription-free, uncensored AI agent app with Claude Code-style filesystem power, hot-swappable LLMs, and local image generation/editing."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "httpx[http2]>=0.27.0",
+    "pydantic>=2.7.0",
+    "pyyaml>=6.0.1",
+    "tomli-w>=1.0.0",
+    "aiosqlite>=0.20.0",
+    "aiofiles>=23.2.1",
+    "pathspec>=0.12.1",
+    "psutil>=5.9.8",
+    "textual>=0.80.0",
+    "rich>=13.7.0",
+    "unidiff>=0.7.5",
+]
+
+[project.optional-dependencies]
+rag = [
+    "numpy>=1.26.4",
+    "huggingface-hub>=0.23.0",
+]
+gpu = [
+    "nvidia-ml-py>=12.555.43",
+]
+media = [
+    "torch>=2.4.0",
+    "diffusers>=0.32.0",
+    "transformers>=4.48.0",
+    "accelerate>=1.2.0",
+    "safetensors>=0.4.5",
+    "sentencepiece>=0.2.0",
+    "pillow>=10.4.0",
+]
+edit = [
+    "opencv-python-headless>=4.10.0",
+    "einops>=0.8.0",
+    "protobuf>=4.25.0",
+]
+web = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "websockets>=12.0",
+    "python-multipart>=0.0.9",
+]
+desktop = [
+    "pywebview>=5.2",
+]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.5.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "websockets>=12.0",
+    "python-multipart>=0.0.9",
+    "numpy>=1.26.4",
+    "pillow>=10.4.0",
+]
+
+[project.scripts]
+localagent = "localagent.__main__:main"
+localagent-web = "localagent.__main__:main_web"
+localagent-bench = "localagent.__main__:main_bench"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/localagent"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

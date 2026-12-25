@@ -1,0 +1,179 @@
+# LocalAgent
+
+**A fully local, subscription-free, open-weight AI coding & photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, zero telemetry, and zero added content refusal layer.**
+
+Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an animated coral-red mascot, live `/` command autocomplete, real filesystem/shell/git tool power, hot-swappable local LLMs, and local GPU photo editing.
+
+> **Open-Weight Model Notice:** Recommended default LLM profiles use *abliterated* open-weight models (`Qwen2.5-Coder` / `Qwen3-Coder` / `DeepSeek-R1` abliterated). Refusal directions have been removed from the weights, so they attempt requests directly without a moderation layer. Output quality can be less reliable than frontier cloud models — LocalAgent includes runtime honesty guards so small models cannot claim they edited/downloaded a file unless a real tool actually succeeded on disk.
+
+---
+
+## Measured Speed (RTX 3050 Laptop GPU · 4 GB VRAM · Windows)
+
+| Path | Measured | Budget | Status |
+|---|---|---|---|
+| Short Q&A TTFT (`coder:fast`) | **349 ms** | ≤ 1000 ms | PASS |
+| Throughput (`Qwen2.5-Coder-3B Q4_K_M`) | **69.4 tok/s** | ≥ 30 tok/s | PASS |
+| File Read (cold / cached) | **20.17 ms / 1.88 ms** | ≤ 25 ms / ≤ 5 ms | PASS |
+| Tool Call Dispatch | **0.01 ms** | ≤ 200 ms | PASS |
+| File Write (atomic) | **5.29 ms** | ≤ 50 ms | PASS |
+| Shell Run (`echo`) | **55.96 ms** | ≤ 100 ms | PASS |
+| Offline Photo Edit (`instruct-pix2pix` 512×512, 8 steps) | **14.6 s** (1.93 it/s warm) | Local GPU | PASS |
+
+---
+
+## Features
+
+- **Full Local Filesystem, Shell & Git Tooling**: Read/write/edit with unified diff previews, atomic multi-file `apply_patch`, `ripgrep`-powered `search_code`, `find_files`, `tree`, `read_multiple`, streaming `run_shell`, auto-detected `run_tests` / `run_build`, `project_scan`, and full `git` inspection/commit/branch tools.
+- **Safety UX (not content moderation)**: Every file overwrite, delete, move, shell command, and git mutation previews a diff/command before running (toggle with `/approve`). Clearly destructive commands (`rm -rf`, `dd`, `mkfs`, `git reset --hard`, `chmod -R`, `Remove-Item -Recurse -Force`) always require typed `CONFIRM`.
+- **Interactive TUI + Web/Desktop UI**:
+  - Original animated coral-red jumping mascot (breathes/blinks idle, perks up while typing, jumps while thinking, sparkles on tool calls, waves on click or `/pet`).
+  - Live **`/` slash-command popup** (`↑`/`↓` select, `Tab` fill, `Enter` run, `Esc` close).
+  - Animated task loader (spinner, sliding progress bar, `COMPLEX` badge, elapsed timer, tool count, `Esc` cancel).
+  - Inline JSON tool-call recovery (`{"name": ..., "arguments": ...}`, `<tool_call>`, fenced JSON) so even 3B local models execute real tools instead of dumping raw JSON.
+  - Strict runtime honesty guard verifying real disk writes before claiming a file or image was saved.
+- **Local Photo Editing (`Safe GPU Swap`)**: Instruction-based offline photo editing (`instruct-pix2pix` fp16 tuned for 4 GB VRAM, plus `FLUX.1 Kontext`, `OmniGen2`, and mask inpainting profiles for larger GPUs). Automatically probes VRAM/RAM, evicts the LLM if needed, runs with VAE tiling & attention slicing on low VRAM, saves to `media/` (and optional `--out` folder/file), and reloads the LLM afterward.
+
+---
+
+## How It Is Built (Brief Overview)
+
+LocalAgent uses a clean **4-layer local stack** — nothing leaves `127.0.0.1`:
+
+1. **Layer A — Model Server (`llama.cpp` + `llama-swap`)**
+   Runs behind a single OpenAI-compatible localhost endpoint (`http://127.0.0.1:8090/v1`). `llama-swap` hot-swaps models on demand (`coder`, `coder:fast`, `architect`, `architect:fast`) and keeps optional RAG models (`embed`, `rerank`) resident. Uses `-fa on` (flash attention), `q8_0` quantized KV cache, `-ngl 99` (auto-scaled to VRAM), `--cache-reuse`, `--jinja`, and n-gram speculative lookup.
+2. **Layer B — Async Python Agent Runtime**
+   Connects strictly to loopback (`127.0.0.1` / `localhost` / `::1`). Combines a rule-based auto-router (short Q&A short-circuits tool schemas for sub-second TTFT; complex tasks route to `architect`), parallel async tool execution, SQLite session persistence (`data/sessions.sqlite`), mtime/size LRU file caching, inline tool-call recovery for small models, and factual verification guards.
+3. **Layer C — Local Image Subsystem**
+   Uses **PyTorch CUDA + Diffusers** (`timbrooks/instruct-pix2pix` fp16 safetensors by default on 4 GB GPUs) and/or **`stable-diffusion.cpp`** for quantized text-to-image (`FLUX.2 Klein 4B/9B`, `FLUX.1 [dev]`). All weights live in `models/` and load with `local_files_only=True`.
+4. **Layer D — User Interfaces**
+   **Textual** terminal TUI (`localagent`) + **FastAPI / WebSocket / React + Vite** local web/desktop UI (`localagent web` on `http://127.0.0.1:8091`, optional native window with `--desktop`).
+
+**How the models are obtained/used:** LocalAgent does **not** train models from scratch. It runs existing open-weight community models locally:
+- Default coding LLM: *abliterated* `Qwen2.5-Coder-3B-Instruct` (`Q4_K_M` GGUF, ~2 GB) — quantized for consumer GPUs via `llama.cpp` with refusal directions removed by weight projection (*abliteration*). Larger 7B/14B/30B/32B abliterated options are listed in `config/models.catalog.json`.
+- Default 4 GB photo editor: `timbrooks/instruct-pix2pix` (`fp16` safetensors, ~2.1 GB) — a diffusion model trained to follow natural-language photo-editing instructions directly from a source image.
+
+---
+
+## Installation (Windows · Step by Step)
+
+### Prerequisites
+- Python **3.11+** (3.13 recommended) and [`uv`](https://docs.astral.sh/uv/)
+- Node.js **20+** *(only if rebuilding `webui/`)*
+- NVIDIA GPU (CUDA 12.x), Apple Silicon (Metal), AMD (ROCm), Vulkan, or CPU fallback
+
+### 1. Clone & install Python environment
+```powershell
+git clone https://github.com/Ganesh-970/localagent.git
+cd localagent
+
+uv venv --python 3.13 .venv
+uv pip install --python .venv\Scripts\python.exe -e ".[web,rag,dev]"
+```
+
+*(Optional: build the React WebUI)*
+```powershell
+npm --prefix webui install
+npm --prefix webui run build
+```
+
+### 2. Install `llama-swap` and `ripgrep`
+```powershell
+winget install mostlygeek.llama-swap
+winget install BurntSushi.ripgrep.MSVC
+```
+
+### 3. Download `llama-server.exe` (CUDA 12.4 build for NVIDIA GPUs)
+```powershell
+$ProgressPreference = 'SilentlyContinue'
+New-Item -ItemType Directory -Force -Path .\bin | Out-Null
+Invoke-WebRequest -Uri "https://github.com/ggml-org/llama.cpp/releases/download/b13710/llama-b13710-bin-win-cuda-12.4-x64.zip" -OutFile "$env:TEMP\llama_main.zip"
+Invoke-WebRequest -Uri "https://github.com/ggml-org/llama.cpp/releases/download/b13710/cudart-llama-bin-win-cuda-12.4-x64.zip" -OutFile "$env:TEMP\llama_rt.zip"
+Expand-Archive "$env:TEMP\llama_main.zip" -DestinationPath .\bin -Force
+Expand-Archive "$env:TEMP\llama_rt.zip" -DestinationPath .\bin -Force
+Remove-Item "$env:TEMP\llama_main.zip", "$env:TEMP\llama_rt.zip" -Force
+```
+*(For macOS/Linux/AMD/Vulkan, grab the matching release archive from [ggml-org/llama.cpp Releases](https://github.com/ggml-org/llama.cpp/releases) and place `llama-server` in `./bin/` or on `PATH`.)*
+
+### 4. Download an uncensored local coding model
+For **4 GB VRAM** (fast, ~2 GB):
+```powershell
+.venv\Scripts\localagent.exe pull bartowski/Qwen2.5-Coder-3B-Instruct-abliterated-GGUF --file Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M.gguf --alias coder
+```
+For **12–24 GB+ VRAM**, check `config/models.catalog.json` for 7B / 14B / 30B-A3B / 32B abliterated options.
+
+### 5. *(Optional)* Enable local offline photo editing (4 GB VRAM)
+```powershell
+# PyTorch CUDA 12.4 + Diffusers editing stack
+uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu124
+uv pip install --python .venv\Scripts\python.exe -e ".[edit]" "diffusers>=0.32.0" "transformers>=4.48.0" "accelerate>=1.2.0" "safetensors>=0.4.5" "sentencepiece>=0.2.0"
+
+# Compact fp16 safetensors (~2.1 GB) into models/instruct-pix2pix/
+.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('timbrooks/instruct-pix2pix', local_dir=r'.\models\instruct-pix2pix', allow_patterns=['model_index.json','feature_extractor/preprocessor_config.json','scheduler/*','tokenizer/*','text_encoder/config.json','text_encoder/model.fp16.safetensors','unet/config.json','unet/diffusion_pytorch_model.fp16.safetensors','vae/config.json','vae/diffusion_pytorch_model.fp16.safetensors'])"
+```
+
+### 6. Verify everything in a **new** terminal
+```powershell
+.venv\Scripts\localagent.exe doctor
+.venv\Scripts\localagent.exe bench
+```
+
+---
+
+## Usage
+
+```powershell
+# Launch Terminal UI (Claude Code–style)
+.venv\Scripts\localagent.exe
+
+# Launch Local Web UI (http://127.0.0.1:8091)
+.venv\Scripts\localagent.exe web
+
+# Optional native desktop window (requires: uv pip install -e ".[desktop]")
+.venv\Scripts\localagent.exe web --desktop
+
+# Run benchmarks
+.venv\Scripts\localagent.exe bench
+```
+
+### Slash Commands (press `/` in the TUI for live autocomplete!)
+
+| Command | Description |
+|---|---|
+| `/help` | List all commands |
+| `/plan` / `/normal` | Switch between read-only Plan Mode and full Normal Mode |
+| `/approve` | Toggle auto-approve for non-destructive edits/commands |
+| `/models [alias]` | Open interactive model picker modal or hot-swap (`coder:fast`, `coder`, `architect`) |
+| `/edit <prompt> --img "<src>" [--out "<dest>"]` | Edit a local photo on GPU and optionally save to any file/folder |
+| `/image <prompt>` | Generate an image locally *(if a t2i model is installed)* |
+| `/media` | Check image readiness & list real saved outputs in `media/` |
+| `/open [path]` | Open latest saved image (or specified file/folder) in OS viewer |
+| `/resume [session_id]` | Resume a previous SQLite session |
+| `/cd <path>` | Change active project root |
+| `/files [depth]` | Show project directory tree |
+| `/git [diff\|log]` | Show git status, diff, or recent commits |
+| `/bench` | Measure TTFT, tok/s, tool dispatch, FS read/write, shell, git |
+| `/pet` | Make the red mascot hop and wave! |
+| `/rename <name>` | Rename the app in `config/localagent.toml` |
+| `/clear` | Clear chat and start a fresh session |
+
+---
+
+## Development & Tests
+
+```powershell
+.venv\Scripts\pytest.exe tests -v
+```
+
+---
+
+## Suggestions & Feedback Welcome!
+
+This is an actively evolving open-source project! If you test LocalAgent on your hardware or have ideas to make it faster, smarter, or easier to use:
+- **Open an Issue** with suggestions, feature requests, bug reports, or UX ideas.
+- **Share your `/bench` numbers** (GPU/CPU, VRAM, model quant, TTFT, tok/s) so we can tune better hardware defaults.
+- **Pull Requests** are welcome — especially better low-VRAM model profiles, Mac Metal / Linux ROCm testing, new TUI widgets, and WebUI polish.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

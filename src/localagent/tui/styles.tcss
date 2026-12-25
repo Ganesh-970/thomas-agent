@@ -1,0 +1,60 @@
+Screen {
+    layout: vertical;
+    background: #0d1017;
+    color: #e6ebf5;
+}
+
+#chat_scroll {
+    height: 1fr;
+    padding: 1 2;
+    background: #0d1017;
+}
+
+.msg_user {
+    color: #f8fafc;
+    background: #171c28;
+    border-left: thick #ff6b5a;
+    padding: 0 2;
+    margin: 1 0 0 0;
+}
+
+.msg_assistant {
+    color: #e6ebf5;
+    background: #121620;
+    border-left: thick #334155;
+    padding: 0 2;
+    margin: 0 0 1 0;
+}
+
+.msg_system {
+    color: #94a3b8;
+    background: #11141d;
+    border: round #232a3b;
+    padding: 0 2;
+    margin: 0 0 1 0;
+}
+
+.msg_error {
+    color: #ffb3b3;
+    background: #221316;
+    border-left: thick #ff3b30;
+    padding: 0 2;
+    margin: 0 0 1 0;
+}
+
+ToolCard {
+    background: #101520;
+    border: round #263044;
+    padding: 0 2;
+    margin: 0 0 1 0;
+}
+
+#prompt_input {
+    margin: 0 1 1 1;
+    border: round #3a2b30;
+    background: #141822;
+}
+
+#prompt_input:focus {
+    border: round #ff5555;
+}
