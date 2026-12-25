@@ -37,7 +37,7 @@ def test_router_short_circuits_qa_and_routes_architect():
     edit_check = route_request("can u edit image?", cfg)
     assert edit_check.task_kind == "image_edit_check"
 
-    file_img = route_request(r"edit C:\Users\chram\Pictures\cat.png", cfg)
+    file_img = route_request(r"edit C:\Users\you\Pictures\cat.png", cfg)
     assert file_img.task_kind == "image_edit"
 
     followup = route_request("where did u downlaod pic?", cfg)
@@ -105,7 +105,7 @@ async def test_placeholder_link_guard_catches_fake_links(tmp_path):
 
     async def _fake_download_lie(**kwargs):
         return CompletedTurn(
-            content="The edited image has been downloaded to C:\\Users\\chram\\Downloads\\edited_1.jpg.",
+            content="The edited image has been downloaded to C:\\Users\\you\\Downloads\\edited_1.jpg.",
             thinking="",
             tool_calls=[],
             finish_reason="stop",

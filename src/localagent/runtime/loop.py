@@ -535,7 +535,7 @@ class AgentRuntime:
                 "No tool actually ran in this turn, so NO file or image was edited, created, or downloaded.\n"
                 f"Real saved images in {media_dir}: {saved_count}\n"
                 "To actually edit a photo locally and save it to a specific file or folder, run:\n"
-                '  /edit <instruction> --img "C:\\full\\path\\to\\photo.jpg" --out "C:\\Users\\chram\\Downloads\\edited_1.png"\n'
+                '  /edit <instruction> --img "C:\\full\\path\\to\\photo.jpg" --out "C:\\Users\\you\\Downloads\\edited_1.png"\n'
                 "Type /media to verify real saved files on disk."
             )
             final_text = warning.lstrip()

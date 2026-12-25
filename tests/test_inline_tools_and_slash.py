@@ -17,7 +17,7 @@ from localagent.tui.app import LocalAgentTUI
 def test_extract_inline_tool_calls_variants():
     valid = {"find_files", "read_file"}
 
-    bare = '{"name": "find_files", "arguments": {"pattern": "C:\\\\*/*", "path": "C:\\\\Users\\\\chram"}}'
+    bare = '{"name": "find_files", "arguments": {"pattern": "C:\\\\*/*", "path": "C:\\\\Users\\\\you"}}'
     calls, clean = extract_inline_tool_calls(bare, valid)
     assert len(calls) == 1
     assert calls[0]["function"]["name"] == "find_files"

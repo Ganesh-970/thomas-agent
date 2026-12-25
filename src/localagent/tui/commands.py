@@ -463,7 +463,7 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
     if cmd == "/edit":
         if "--img" not in arg:
             app.log_system(
-                'Usage: /edit <prompt> --img "C:\\full\\path\\to\\photo.jpg" [--out "C:\\Users\\chram\\Downloads\\edited_1.jpg"]'
+                'Usage: /edit <prompt> --img "C:\\full\\path\\to\\photo.jpg" [--out "C:\\Users\\you\\Downloads\\edited_1.jpg"]'
             )
             return True
         out_path: str | None = None

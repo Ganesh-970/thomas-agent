@@ -73,7 +73,7 @@ def validate_input_image(path: str | Path) -> Path:
     raw = str(path).strip().strip('"').strip("'")
     p = Path(raw).expanduser()
     if not p.is_file():
-        # If user omitted extension (e.g. "WhatsApp Image ..._c5003fd2"), try common image extensions
+        # If user omitted extension (e.g. "my_photo"), try common image extensions
         if p.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
             for ext in (".jpg", ".jpeg", ".png", ".webp"):
                 cand = Path(str(p) + ext)

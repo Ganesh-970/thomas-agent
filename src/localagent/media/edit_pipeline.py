@@ -91,7 +91,7 @@ class MediaOrchestrator:
                 "How to edit a photo from your files:\n"
                 '  /edit <instruction> --img "C:\\full\\path\\to\\photo.jpg"\n'
                 'Example:\n'
-                '  /edit make the sky a dramatic sunset --img "C:\\Users\\chram\\Pictures\\photo.jpg"'
+                '  /edit make the sky a dramatic sunset --img "C:\\Users\\you\\Pictures\\photo.jpg"'
             )
         return (
             f"Local image generation is {'READY' if info['ready'] else 'not installed (you opted for photo editing only)'}.\n"
