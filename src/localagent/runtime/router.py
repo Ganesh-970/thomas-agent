@@ -43,6 +43,15 @@ _ACTION_CODE_RE = re.compile(
     r"|[\w/\\.-]+\.(py|ts|tsx|js|jsx|rs|go|java|cpp|c|h|json|yaml|yml|toml|md|css|html|sh|ps1)\b",
     re.IGNORECASE,
 )
+_OFFICE_RE = re.compile(
+    r"\b(pdf|docx|word\s+doc|pptx?|powerpoint|presentation|slides?|animated\s+ppt|"
+    r"xlsx?|excel|spreadsheet|workbook|sheet|chart)\b|\.(pdf|docx|pptx|xlsx)\b",
+    re.IGNORECASE,
+)
+_SKILL_OR_UTIL_RE = re.compile(
+    r"\b(skill|skills|github\.com/|remember\s+that|recall|memory|todo|checklist|tasks?|https?://)\b",
+    re.IGNORECASE,
+)
 _CREATIVE_RE = re.compile(
     r"\b(story|stories|poem|poems|poetry|haiku|sonnet|essay|essays|fiction|novel|chapter|"
     r"screenplay|script|dialogue|lyrics|song|monologue|creative\s+writing|write\s+a\s+tale)\b",
@@ -137,6 +146,25 @@ def route_request(
             qa_short_circuit=False,
             task_kind="coding",
             reason="image/file follow-up -> tools enabled (no short-circuit)",
+            is_complex=False,
+        )
+
+    if _OFFICE_RE.search(text):
+        return RouteDecision(
+            model=override_model or cfg.models.default_fast,
+            qa_short_circuit=False,
+            task_kind="office",
+            reason="document/PPT/Excel tool task",
+            is_complex=True,
+            profile="docs",
+        )
+
+    if _SKILL_OR_UTIL_RE.search(text):
+        return RouteDecision(
+            model=override_model or cfg.models.default_fast,
+            qa_short_circuit=False,
+            task_kind="coding",
+            reason="skills/memory/todo/url tool task",
             is_complex=False,
         )
 

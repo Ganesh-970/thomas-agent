@@ -41,6 +41,13 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
   - Specialist prompt + sampling profiles: `default`, **`deep`** (nuanced long-form analysis), **`creative`** (stories, poems, essays — `temp=0.8`, `top_p=0.93`, `repeat_penalty=1.08`), and **`docs`** (structured technical documentation with `/docs [path]`).
   - Auto-detected per prompt, or switch manually with **`/style <auto|default|deep|creative|docs>`** and inject large documents with **`/load "<path>"`**.
   - *(Honest note: profiles and longer context windows significantly improve structure and output length on the 3B model, while deeper frontier-level nuance scales with larger open-weight models like `Qwen3-8B` / `14B` / `32B` in `config/models.catalog.json`.)*
+- **Full Document, Office & Animated Presentation Suite (100% Offline)**:
+  - Native reading of **`.pdf`** (`pypdf`), **`.docx`** (`python-docx`), **`.pptx`**, and **`.xlsx`** (`openpyxl`) via `read_file`, `/pdf`, and `/xlsx`.
+  - **`create_pdf`**, **`create_docx`**, **`create_xlsx`** / **`edit_xlsx`** (styled headers, auto column widths, formulas, bar/line charts, cell edits & row appends with approval previews).
+  - **`create_pptx`** — styled 16:9 widescreen PowerPoint decks (`dark`, `light`, `ocean` themes, bullet cards, speaker notes, optional images) with **real native OOXML slide transitions (`fade`, `push`, `wipe`, `cover`, `split`) and per-shape entrance animations** (`<p:timing>`).
+- **Reusable Skills (GitHub Adapter) & Claude Code–Parity Extras**:
+  - Load local `skills/<name>/SKILL.md` skills (`/skills`, `/skill use <name>`) or explicitly adapt a skill from GitHub (`/skill install <github_url_or_owner/repo>`).
+  - Built-in **task checklist** (`todo_write` / `todo_read` / `/tasks`), **persistent local memory** (`remember` / `recall` / `/memory`), and optional toggleable **URL reader** (`/web on|off`, **OFF by default** for strict offline privacy).
 - **Local Photo Editing (`Safe GPU Swap`)**: Instruction-based offline photo editing (`instruct-pix2pix` fp16 tuned for 4 GB VRAM, plus `FLUX.1 Kontext`, `OmniGen2`, and mask inpainting profiles for larger GPUs). Automatically probes VRAM/RAM, evicts the LLM if needed, runs with VAE tiling & attention slicing on low VRAM, saves to `media/` (and optional `--out` folder/file), and reloads the LLM afterward.
 
 ---
@@ -77,7 +84,7 @@ git clone https://github.com/Ganesh-970/localagent.git
 cd localagent
 
 uv venv --python 3.13 .venv
-uv pip install --python .venv\Scripts\python.exe -e ".[web,rag,dev]"
+uv pip install --python .venv\Scripts\python.exe -e ".[web,rag,docs,dev]"
 ```
 
 *(Optional: build the React WebUI)*
@@ -156,6 +163,12 @@ uv pip install --python .venv\Scripts\python.exe -e ".[edit]" "diffusers>=0.32.0
 | `/style <auto\|default\|deep\|creative\|docs>` | Switch reasoning / creative writing / technical docs profile & sampling |
 | `/load "<path>"` | Load a large text/code/markdown file into conversation context with token estimate |
 | `/docs [path]` | Generate structured Markdown technical docs for a file or project |
+| `/pdf "<path>"` | Extract readable text from a local PDF file |
+| `/ppt <topic>` | Create an animated 16:9 PowerPoint (`.pptx`) deck with OOXML transitions & animations |
+| `/xlsx "<path>"` | Inspect sheets, formulas, and rows of an Excel workbook |
+| `/skills` / `/skill <use\|install>` | List, activate, or import `SKILL.md` skills from GitHub |
+| `/tasks` / `/memory` | View active task checklist or persistent local memory |
+| `/web <on\|off>` | Toggle optional URL reading tool (`fetch_url`, OFF by default) |
 | `/edit <prompt> --img "<src>" [--out "<dest>"]` | Edit a local photo on GPU and optionally save to any file/folder |
 | `/image <prompt>` | Generate an image locally *(if a t2i model is installed)* |
 | `/media` | Check image readiness & list real saved outputs in `media/` |

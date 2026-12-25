@@ -26,6 +26,14 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/style", "/style <auto|default|deep|creative|docs>", "Switch writing/reasoning profile & sampling"),
     SlashCommand("/load", '/load "<path>"', "Load a long document/file into conversation context"),
     SlashCommand("/docs", '/docs [path]', "Generate structured technical docs for a file or project"),
+    SlashCommand("/pdf", '/pdf "<path>"', "Extract readable text from a local PDF file"),
+    SlashCommand("/ppt", '/ppt <title> [--theme dark|light|ocean] [--out "<path>"]', "Create an animated 16:9 PowerPoint (.pptx) deck"),
+    SlashCommand("/xlsx", '/xlsx "<path>"', "Read sheets & cells from a local Excel (.xlsx) workbook"),
+    SlashCommand("/skills", "/skills", "List locally installed SKILL.md skills"),
+    SlashCommand("/skill", "/skill <use name | install github_url>", "Activate a skill or import one from GitHub"),
+    SlashCommand("/tasks", "/tasks", "Show active multi-step task checklist"),
+    SlashCommand("/memory", "/memory", "Show persistent local memory entries"),
+    SlashCommand("/web", "/web <on|off>", "Toggle optional URL reading tool (OFF by default)"),
     SlashCommand("/edit", '/edit <prompt> --img "<src>" [--out "<dest>"]', "Edit a local photo on GPU and save verified output"),
     SlashCommand("/image", "/image <prompt>", "Generate a local image (if t2i model is installed)"),
     SlashCommand("/media", "/media", "Check image readiness & list real saved files in media/"),
@@ -145,6 +153,128 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
         app._active_task = _asyncio.create_task(
             app.runtime.run_turn(prompt, app._emit_event, override_profile="docs")
         )
+        return True
+
+    if cmd == "/pdf":
+        if not arg:
+            app.log_system('Usage: /pdf "C:\\full\\path\\to\\file.pdf"')
+            return True
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        res = await app.runtime.registry.execute_one(ctx, "read_file", {"path": arg.strip('"').strip("'")})
+        if res.get("ok"):
+            txt = res["result"].get("raw_content", "")
+            app.log_system(txt[:6000] + ("\n... [truncated]" if len(txt) > 6000 else ""))
+        else:
+            app.log_system(f"PDF error: {res.get('error')}")
+        return True
+
+    if cmd == "/xlsx":
+        if not arg:
+            app.log_system('Usage: /xlsx "C:\\full\\path\\to\\sheet.xlsx"')
+            return True
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        res = await app.runtime.registry.execute_one(ctx, "read_xlsx", {"path": arg.strip('"').strip("'")})
+        if res.get("ok"):
+            lines = [f"Sheets: {', '.join(res['result']['sheet_names'])}"]
+            for sname, rows in res["result"]["sheets"].items():
+                lines.append(f"\n=== {sname} ===")
+                for r in rows[:30]:
+                    lines.append(" | ".join(str(x) for x in r))
+            app.log_system("\n".join(lines))
+        else:
+            app.log_system(f"Excel error: {res.get('error')}")
+        return True
+
+    if cmd == "/ppt":
+        import asyncio as _asyncio
+
+        if not arg:
+            app.log_system('Usage: /ppt <topic> [--theme dark|light|ocean] [--out "C:\\path\\deck.pptx"]')
+            return True
+        prompt = (
+            f"Create an animated 16:9 PowerPoint presentation (.pptx) using `create_pptx` with `animate=true` "
+            f"and 4-6 concise, well-structured slides for: {arg}. "
+            "Use real bullets and speaker notes."
+        )
+        app._active_task = _asyncio.create_task(app.runtime.run_turn(prompt, app._emit_event))
+        return True
+
+    if cmd == "/skills":
+        from localagent.tools.skills import list_installed_skills, skills_dir
+
+        items = list_installed_skills(app.cfg)
+        if not items:
+            app.log_system(
+                f"No local skills installed yet in {skills_dir(app.cfg)}.\n"
+                "Import one from GitHub with: /skill install <github_url_or_owner/repo>"
+            )
+            return True
+        lines = [f"Installed skills ({len(items)}) in {skills_dir(app.cfg)}:"]
+        for s in items:
+            lines.append(f"  - {s['name']}: {s['description']}")
+        app.log_system("\n".join(lines))
+        return True
+
+    if cmd == "/skill":
+        from localagent.tools.skills import install_skill_from_github, list_installed_skills
+
+        sub_parts = arg.split(None, 1)
+        if len(sub_parts) < 2:
+            app.log_system("Usage: /skill use <name>  OR  /skill install <github_url_or_owner/repo>")
+            return True
+        action, target = sub_parts[0].lower(), sub_parts[1].strip().strip('"').strip("'")
+        if action == "install":
+            app.log_system(f"Fetching SKILL.md from GitHub: {target} ...")
+            try:
+                res = await install_skill_from_github(app.cfg, target)
+                app.log_system(f"Installed skill '{res['name']}' -> {res['path']} ({res['bytes']} bytes)")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        if action == "use":
+            found = next((s for s in list_installed_skills(app.cfg) if s["name"].lower() == target.lower()), None)
+            if not found:
+                app.log_system(f"Skill '{target}' not found. Run /skills to list installed skills.")
+                return True
+            text = Path(found["path"]).read_text(encoding="utf-8", errors="replace")
+            msg = f"[Active Skill: {found['name']}]\n{text[:12000]}"
+            app.runtime.history.append({"role": "system", "content": msg})
+            app.log_system(f"Loaded skill '{found['name']}' into active session context.")
+            return True
+        app.log_system("Unknown /skill action. Use: /skill use <name>  or  /skill install <url>")
+        return True
+
+    if cmd == "/tasks":
+        from localagent.tools.agent_utils import get_todos
+
+        items = get_todos()
+        if not items:
+            app.log_system("Task checklist is empty.")
+            return True
+        app.log_system("\n".join(f"  [{it['status']}] {it['content']}" for it in items))
+        return True
+
+    if cmd == "/memory":
+        from localagent.tools.agent_utils import load_memory
+
+        mem = load_memory(app.cfg.data_path)
+        if not mem:
+            app.log_system("Local memory is empty.")
+            return True
+        app.log_system("\n".join(f"  {k}: {v}" for k, v in mem.items()))
+        return True
+
+    if cmd == "/web":
+        from localagent.tools.agent_utils import is_web_enabled, set_web_enabled
+
+        if arg.lower() == "on":
+            set_web_enabled(True)
+            app.log_system("Web link fetching ENABLED for this session (`fetch_url` active). Inference remains 100% local.")
+        elif arg.lower() == "off":
+            set_web_enabled(False)
+            app.log_system("Web link fetching DISABLED (strict offline mode).")
+        else:
+            app.log_system(f"Web link fetching is currently {'ON' if is_web_enabled() else 'OFF'}. Use /web on or /web off.")
         return True
 
     if cmd == "/pet":

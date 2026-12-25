@@ -171,6 +171,21 @@ async def tool_read_file(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
     cache_key = f"file:{target}"
     raw_text = ctx.cache.get_file(cache_key, target)
     if raw_text is None:
+        # Native offline text extraction for PDF, DOCX, PPTX, and XLSX!
+        if target.suffix.lower() in {".pdf", ".docx", ".pptx", ".xlsx"}:
+            from localagent.tools.office_docs import extract_document_text
+
+            extracted = await asyncio.to_thread(extract_document_text, target)
+            if extracted is not None:
+                raw_text = extracted
+                truncated_bytes = len(extracted) >= 120_000
+                ctx.cache.set_file(cache_key, target, raw_text, size_bytes=len(raw_text.encode("utf-8")))
+            else:
+                truncated_bytes = False
+        else:
+            truncated_bytes = False
+
+    if raw_text is None:
         st = target.stat()
         max_bytes = ctx.cfg.cache.max_read_bytes
         if st.st_size > max_bytes:

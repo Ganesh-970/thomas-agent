@@ -29,6 +29,19 @@ EmitFn = Callable[[AgentEvent], Awaitable[None]]
 _MEDIA_FOCUSED_TOOLS: frozenset[str] = frozenset(
     {"edit_image", "inpaint_image", "list_dir", "find_files", "copy_file", "move_file", "mkdir"}
 )
+_OFFICE_FOCUSED_TOOLS: frozenset[str] = frozenset(
+    {
+        "read_file",
+        "find_files",
+        "list_dir",
+        "create_pdf",
+        "create_docx",
+        "create_pptx",
+        "create_xlsx",
+        "read_xlsx",
+        "edit_xlsx",
+    }
+)
 
 _FAKE_ACTION_CLAIM_RE = (
     r"(\[insert\s+[^\]]*link[^\]]*\]|"
@@ -342,7 +355,12 @@ class AgentRuntime:
             profile_addon=profile.system_addon if profile.name != "default" else None,
         )
 
-        focused = _MEDIA_FOCUSED_TOOLS if route.task_kind in {"image_edit", "image_gen"} else None
+        if route.task_kind in {"image_edit", "image_gen"}:
+            focused = _MEDIA_FOCUSED_TOOLS
+        elif route.task_kind == "office":
+            focused = _OFFICE_FOCUSED_TOOLS
+        else:
+            focused = None
         tools_schema = (
             None
             if route.qa_short_circuit

@@ -29,6 +29,12 @@ PLAN_MODE_TOOLS: frozenset[str] = frozenset(
         "git_diff",
         "git_log",
         "git_branch_list",
+        "read_xlsx",
+        "list_skills",
+        "load_skill",
+        "todo_read",
+        "recall",
+        "fetch_url",
     }
 )
 
