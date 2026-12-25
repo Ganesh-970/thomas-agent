@@ -35,7 +35,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ info, onRefresh }) =
 
   return (
     <div className="section-pad">
-      <div className="notice">{info?.notice || 'Abliterated models have refusal directions removed. Output may be less reliable than frontier models.'}</div>
+      <div className="notice">{info?.notice || 'LocalAgent runs standard open-weight GGUF models locally. Verify generated code and commands before approving execution.'}</div>
 
       <div className="row">
         <button className="btn small" onClick={() => swap('coder:fast')}>coder:fast</button>
@@ -67,7 +67,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({ info, onRefresh }) =
         <button className="btn primary" onClick={pull}>Pull</button>
       </div>
 
-      <strong>Recommended Uncensored / Abliterated Catalog</strong>
+      <strong>Recommended Open-Weight Model Catalog</strong>
       <pre>
         {(info?.catalog || []).map((c: any) => `${c.alias.padEnd(10)} ${String(c.vram_gb + 'GB').padEnd(7)} ${c.name} — ${c.filename}`).join('\n')}
       </pre>

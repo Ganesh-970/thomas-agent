@@ -113,7 +113,7 @@ async def run_benchmarks(cfg: LocalAgentConfig, cwd: Path | None = None) -> dict
                 _add("LLM Throughput", turn.tokens_per_sec, "tok/s", ">= 30 tok/s", turn.tokens_per_sec >= 30.0)
                 if turn.ttft_ms > 1000.0:
                     recs.append(
-                        f"TTFT {turn.ttft_ms:.0f} ms > 1000 ms. Try a smaller Q4_K_M abliterated model, "
+                        f"TTFT {turn.ttft_ms:.0f} ms > 1000 ms. Try a smaller Q4_K_M model, "
                         "verify -fa on and -ngl 99, or keep coder:fast preloaded."
                     )
                 if pre_ms > 3000.0:
@@ -130,7 +130,7 @@ async def run_benchmarks(cfg: LocalAgentConfig, cwd: Path | None = None) -> dict
             )
             if hw.effective_gpu_memory_gb < 6.0 and hw.backend != "cpu":
                 recs.append(
-                    "Detected <= 6 GB VRAM. Prefer compact 3B-4B Q4_K_M abliterated coder or partial CPU offload, "
+                    "Detected <= 6 GB VRAM. Prefer compact 3B-4B Q4_K_M coder or partial CPU offload, "
                     "and FLUX.2 Klein 4B with VAE tiling & attention slicing enabled."
                 )
     finally:

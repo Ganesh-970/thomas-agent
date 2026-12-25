@@ -44,7 +44,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       <div className="chat-log">
         {items.length === 0 && (
           <div style={{ color: '#8b95ad', fontSize: 13 }}>
-            LocalAgent is running 100% offline against <code>http://127.0.0.1:8090/v1</code>. Zero cloud calls, zero refusal layer.
+            LocalAgent is running 100% offline against <code>http://127.0.0.1:8090/v1</code>. Zero cloud calls, zero telemetry.
           </div>
         )}
         {items.map((item) =>

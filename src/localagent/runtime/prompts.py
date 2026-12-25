@@ -1,4 +1,4 @@
-"""Minimal, zero-refusal, strictly tool-grounded system prompts optimized for KV-cache reuse."""
+"""Minimal, strictly tool-grounded system prompts optimized for KV-cache reuse."""
 
 from __future__ import annotations
 

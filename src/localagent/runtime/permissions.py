@@ -1,4 +1,4 @@
-"""Permission & approval gate — accidental data-loss UX, NOT content moderation."""
+"""Permission & approval gate — explicit preview and confirmation for mutating actions."""
 
 from __future__ import annotations
 

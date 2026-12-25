@@ -4,11 +4,11 @@
 
 # LocalAgent
 
-**A fully local, subscription-free, open-weight AI coding & photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, zero telemetry, and zero added content refusal layer.**
+**A fully local, subscription-free, open-weight AI coding, document, and photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, and zero telemetry.**
 
 Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an animated coral-red mascot, live `/` command autocomplete, real filesystem/shell/git tool power, hot-swappable local LLMs, and local GPU photo editing.
 
-> **Open-Weight Model Notice:** Recommended default LLM profiles use *abliterated* open-weight models (`Qwen2.5-Coder` / `Qwen3-Coder` / `DeepSeek-R1` abliterated). Refusal directions have been removed from the weights, so they attempt requests directly without a moderation layer. Output quality can be less reliable than frontier cloud models — LocalAgent includes runtime honesty guards so small models cannot claim they edited/downloaded a file unless a real tool actually succeeded on disk.
+> **Open-Weight Model Notice:** LocalAgent supports any standard GGUF open-weight model compatible with `llama.cpp` (recommended defaults: `Qwen2.5-Coder-Instruct`, `Qwen3`, and `DeepSeek-R1-Distill-Qwen`). Local model output quality can vary compared to frontier cloud models — LocalAgent includes runtime honesty guards so small models cannot claim they edited or saved a file unless a real tool actually succeeded on disk.
 
 ---
 
@@ -29,7 +29,12 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
 ## Features
 
 - **Full Local Filesystem, Shell & Git Tooling**: Read/write/edit with unified diff previews, atomic multi-file `apply_patch`, `ripgrep`-powered `search_code`, `find_files`, `tree`, `read_multiple`, streaming `run_shell`, auto-detected `run_tests` / `run_build`, `project_scan`, and full `git` inspection/commit/branch tools.
-- **Safety UX (not content moderation)**: Every file overwrite, delete, move, shell command, and git mutation previews a diff/command before running (toggle with `/approve`). Clearly destructive commands (`rm -rf`, `dd`, `mkfs`, `git reset --hard`, `chmod -R`, `Remove-Item -Recurse -Force`) always require typed `CONFIRM`.
+- **Security & Responsible Use**:
+  - **Loopback-only inference**: `LocalLLMClient` strictly refuses non-local hosts (`127.0.0.1` / `localhost` / `::1`) — zero cloud fallback.
+  - **Approval previews & destructive-command guard**: Every file overwrite, delete, move, shell command, and git mutation previews a diff/command before running (toggle with `/approve`). Destructive commands (`rm -rf`, `dd`, `mkfs`, `git reset --hard`, `chmod -R`, `Remove-Item -Recurse -Force`) always require typed `CONFIRM`.
+  - **Workspace & symlink checks**: Paths resolve to real canonical paths before writes, flagging symlinks and outside-root targets.
+  - **Opt-in network access**: `fetch_url` is **OFF by default** (`/web on` to enable per session) and model downloads only run when explicitly invoked.
+  - Users are responsible for selecting models appropriate for their use case and complying with applicable laws and model licenses.
 - **Interactive TUI + Web/Desktop UI**:
   - Original animated coral-red jumping mascot (breathes/blinks idle, perks up while typing, jumps while thinking, sparkles on tool calls, waves on click or `/pet`).
   - Live **`/` slash-command popup** (`↑`/`↓` select, `Tab` fill, `Enter` run, `Esc` close).
@@ -40,7 +45,7 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
   - Adaptive context window (`16K` on 4 GB VRAM with `q8_0` KV cache, auto-scales to **`32K`** on `>= 12 GB` VRAM) + **automatic rolling context compaction** so long chats never overflow.
   - Specialist prompt + sampling profiles: `default`, **`deep`** (nuanced long-form analysis), **`creative`** (stories, poems, essays — `temp=0.8`, `top_p=0.93`, `repeat_penalty=1.08`), and **`docs`** (structured technical documentation with `/docs [path]`).
   - Auto-detected per prompt, or switch manually with **`/style <auto|default|deep|creative|docs>`** and inject large documents with **`/load "<path>"`**.
-  - *(Honest note: profiles and longer context windows significantly improve structure and output length on the 3B model, while deeper frontier-level nuance scales with larger open-weight models like `Qwen3-8B` / `14B` / `32B` in `config/models.catalog.json`.)*
+  - *(Honest note: profiles and longer context windows significantly improve structure and output length on a 3B model, while deeper frontier-level nuance scales with larger open-weight models like `Qwen3-8B` / `14B` / `32B` in `config/models.catalog.json`.)*
 - **Full Document, Office & Animated Presentation Suite (100% Offline)**:
   - Native reading of **`.pdf`** (`pypdf`), **`.docx`** (`python-docx`), **`.pptx`**, and **`.xlsx`** (`openpyxl`) via `read_file`, `/pdf`, and `/xlsx`.
   - **`create_pdf`**, **`create_docx`**, **`create_xlsx`** / **`edit_xlsx`** (styled headers, auto column widths, formulas, bar/line charts, cell edits & row appends with approval previews).
@@ -66,7 +71,7 @@ LocalAgent uses a clean **4-layer local stack** — nothing leaves `127.0.0.1`:
    **Textual** terminal TUI (`localagent`) + **FastAPI / WebSocket / React + Vite** local web/desktop UI (`localagent web` on `http://127.0.0.1:8091`, optional native window with `--desktop`).
 
 **How the models are obtained/used:** LocalAgent does **not** train models from scratch. It runs existing open-weight community models locally:
-- Default coding LLM: *abliterated* `Qwen2.5-Coder-3B-Instruct` (`Q4_K_M` GGUF, ~2 GB) — quantized for consumer GPUs via `llama.cpp` with refusal directions removed by weight projection (*abliteration*). Larger 7B/14B/30B/32B abliterated options are listed in `config/models.catalog.json`.
+- Default coding LLM: standard open-weight `Qwen2.5-Coder-3B-Instruct` (`Q4_K_M` GGUF, ~2 GB) — quantized for consumer GPUs via `llama.cpp`. Larger 7B / 8B / 14B / 30B / 32B open-weight options are listed in `config/models.catalog.json`.
 - Default 4 GB photo editor: `timbrooks/instruct-pix2pix` (`fp16` safetensors, ~2.1 GB) — a diffusion model trained to follow natural-language photo-editing instructions directly from a source image.
 
 ---
@@ -111,12 +116,12 @@ Remove-Item "$env:TEMP\llama_main.zip", "$env:TEMP\llama_rt.zip" -Force
 ```
 *(For macOS/Linux/AMD/Vulkan, grab the matching release archive from [ggml-org/llama.cpp Releases](https://github.com/ggml-org/llama.cpp/releases) and place `llama-server` in `./bin/` or on `PATH`.)*
 
-### 4. Download an uncensored local coding model
+### 4. Download a local coding model
 For **4 GB VRAM** (fast, ~2 GB):
 ```powershell
-.venv\Scripts\localagent.exe pull bartowski/Qwen2.5-Coder-3B-Instruct-abliterated-GGUF --file Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M.gguf --alias coder
+.venv\Scripts\localagent.exe pull Qwen/Qwen2.5-Coder-3B-Instruct-GGUF --file qwen2.5-coder-3b-instruct-q4_k_m.gguf --alias coder
 ```
-For **12–24 GB+ VRAM**, check `config/models.catalog.json` for 7B / 14B / 30B-A3B / 32B abliterated options.
+For **8–24 GB+ VRAM**, check `config/models.catalog.json` for standard 7B / 8B / 14B / 30B-A3B / 32B open-weight GGUF options.
 
 ### 5. *(Optional)* Enable local offline photo editing (4 GB VRAM)
 ```powershell

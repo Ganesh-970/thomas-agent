@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "localagent"
 version = "0.1.0"
-description = "Fully local, subscription-free, uncensored AI agent app with Claude Code-style filesystem power, hot-swappable LLMs, and local image generation/editing."
+description = "Fully local, subscription-free AI coding, document, and photo-editing assistant with hot-swappable open-weight LLMs."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

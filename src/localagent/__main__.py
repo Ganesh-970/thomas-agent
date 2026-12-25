@@ -14,7 +14,7 @@ from localagent.config import load_config
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="localagent",
-        description="LocalAgent — fully local, subscription-free, uncensored AI agent app.",
+        description="LocalAgent — fully local, subscription-free, open-weight AI assistant.",
     )
     p.add_argument("--cwd", type=str, default=None, help="Initial working directory / project root.")
     p.add_argument("--mode", choices=["normal", "plan"], default=None, help="Start mode.")
@@ -31,7 +31,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="Inspect hardware, binaries, and local models.")
     sub.add_parser("server", help="Start only the llama-swap model server on 127.0.0.1:8090.")
     pull_p = sub.add_parser("pull", help="Explicitly download a GGUF/model from Hugging Face.")
-    pull_p.add_argument("repo", help="Hugging Face repo id (e.g. bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF).")
+    pull_p.add_argument("repo", help="Hugging Face repo id (e.g. Qwen/Qwen2.5-Coder-7B-Instruct-GGUF).")
     pull_p.add_argument("--file", dest="filename", default=None, help="Specific GGUF filename.")
     pull_p.add_argument("--alias", default=None, help="Assign model alias (coder, architect, embed, rerank).")
     return p

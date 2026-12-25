@@ -97,7 +97,7 @@ class LocalAgentTUI(App[None]):
             aliases = ["coder:fast", "coder", "architect:fast", "architect"]
         ggufs = list_local_ggufs(self.cfg)
         self.log_system(
-            "Notice: Abliterated models have refusal directions removed. Output may be less reliable than frontier models.\n"
+            "Notice: Local open-weight model quality depends on size and quantization. Review commands before approving.\n"
             f"Local GGUFs ({len(ggufs)}): " + (", ".join(f"{g['name']} ({g['size_gb']}GB)" for g in ggufs) or "none")
         )
 

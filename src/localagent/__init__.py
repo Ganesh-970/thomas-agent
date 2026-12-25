@@ -1,3 +1,3 @@
-"""LocalAgent — fully local, subscription-free, uncensored AI agent app."""
+"""LocalAgent — fully local, subscription-free, open-weight AI assistant."""
 
 __version__ = "0.1.0"

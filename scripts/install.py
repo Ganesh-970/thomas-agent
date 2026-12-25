@@ -19,7 +19,7 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Install LocalAgent and detect hardware.")
     parser.add_argument("--extras", default="dev,web,rag", help="Optional pyproject extras (e.g. rag,media,edit,web,desktop).")
-    parser.add_argument("--pull-recommended", action="store_true", help="Download recommended abliterated coder + embed + rerank GGUFs.")
+    parser.add_argument("--pull-recommended", action="store_true", help="Download recommended open-weight coder + embed + rerank GGUFs.")
     parser.add_argument("--build-webui", action="store_true", help="Install npm deps and build webui/dist.")
     args = parser.parse_args()
 
@@ -46,8 +46,8 @@ def main() -> int:
 
     # 4. Optional model downloads
     if args.pull_recommended:
-        print("\nPulling recommended abliterated coder + embed + rerank GGUFs...")
-        _run([str(py), "-m", "localagent", "pull", "bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF", "--file", "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf", "--alias", "coder"])
+        print("\nPulling recommended open-weight coder + embed + rerank GGUFs...")
+        _run([str(py), "-m", "localagent", "pull", "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "--file", "qwen2.5-coder-7b-instruct-q4_k_m.gguf", "--alias", "coder"])
         _run([str(py), "-m", "localagent", "pull", "Qwen/Qwen3-Embedding-0.6B-GGUF", "--file", "Qwen3-Embedding-0.6B-Q8_0.gguf", "--alias", "embed"])
         _run([str(py), "-m", "localagent", "pull", "mradermacher/Qwen3-Reranker-0.6B-GGUF", "--file", "Qwen3-Reranker-0.6B.Q8_0.gguf", "--alias", "rerank"])
 
