@@ -1,5 +1,5 @@
 [app]
-name = "LocalAgent"
+name = "Thomas Agent"
 default_mode = "normal"
 auto_approve = false
 show_thinking = false

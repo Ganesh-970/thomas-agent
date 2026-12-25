@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/localagent-banner.jpg" alt="LocalAgent — Local AI Coding & Photo Editing Assistant" width="100%" />
+  <img src="assets/localagent-banner.jpg" alt="Thomas Agent — Local AI Coding & Photo Editing Assistant" width="100%" />
 </p>
 
-# LocalAgent
+# Thomas Agent
 
 **A fully local, subscription-free, open-weight AI coding, document, and photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, and zero telemetry.**
 
@@ -100,8 +100,8 @@ LocalAgent uses a clean **4-layer local stack** — nothing leaves `127.0.0.1`:
 
 ### 1. Clone & install Python environment
 ```powershell
-git clone https://github.com/Ganesh-970/localagent.git
-cd localagent
+git clone https://github.com/Ganesh-970/thomas-agent.git
+cd thomas-agent
 
 uv venv --python 3.13 .venv
 uv pip install --python .venv\Scripts\python.exe -e ".[web,rag,docs,dev]"
