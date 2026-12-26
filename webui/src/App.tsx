@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiGet, apiPost } from './api/client';
 import { ChatItem, ChatPanel } from './components/ChatPanel';
 import { DiffViewer } from './components/DiffViewer';
+import { ExtensionsPanel, ExtSubTab } from './components/ExtensionsPanel';
 import { FileTree } from './components/FileTree';
 import { ImageStudio } from './components/ImageStudio';
 import { ModelManager } from './components/ModelManager';
@@ -9,10 +10,11 @@ import { RedMascot } from './components/RedMascot';
 import { StatusBar } from './components/StatusBar';
 import { StreamEvent, useSessionStream } from './hooks/useSessionStream';
 
-type Tab = 'chat' | 'diff' | 'media' | 'models';
+type Tab = 'chat' | 'diff' | 'media' | 'models' | 'extensions';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('chat');
+  const [extTab, setExtTab] = useState<ExtSubTab>('plugins');
   const [appName, setAppName] = useState('LocalAgent');
   const [mode, setMode] = useState<'normal' | 'plan'>('normal');
   const [autoApprove, setAutoApprove] = useState(false);
@@ -152,6 +154,15 @@ export default function App() {
         <button className={`tab-btn ${tab === 'diff' ? 'active' : ''}`} onClick={loadGitDiff}>Diff / File</button>
         <button className={`tab-btn ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>Image Studio</button>
         <button className={`tab-btn ${tab === 'models' ? 'active' : ''}`} onClick={() => setTab('models')}>Models</button>
+        <button
+          className={`tab-btn ${tab === 'extensions' ? 'active' : ''}`}
+          onClick={() => {
+            setExtTab('plugins');
+            setTab('extensions');
+          }}
+        >
+          Plugins · Skills · MCPs
+        </button>
         <div style={{ marginLeft: 'auto' }} className="row">
           <button className="btn small" onClick={toggleMode}>Mode: {mode.toUpperCase()}</button>
           <button className="btn small" onClick={toggleAuto}>Auto-Approve: {autoApprove ? 'ON' : 'OFF'}</button>
@@ -194,6 +205,16 @@ export default function App() {
           {tab === 'diff' && <DiffViewer diffText={diffText} title={diffTitle} />}
           {tab === 'media' && <ImageStudio lastEvent={lastMediaEvent} />}
           {tab === 'models' && <ModelManager info={modelInfo} onRefresh={loadModels} />}
+          {tab === 'extensions' && (
+            <ExtensionsPanel
+              initialTab={extTab}
+              appName={appName}
+              onUseInChat={(prompt) => {
+                setTab('chat');
+                sendMessage(prompt);
+              }}
+            />
+          )}
         </div>
       </div>
 

@@ -17,7 +17,7 @@ from localagent.runtime.events import AgentEvent
 from localagent.runtime.loop import AgentRuntime
 from localagent.runtime.permissions import ApprovalDecision, ApprovalRequest
 from localagent.server.manager import ModelServerManager
-from localagent.web import routes_chat, routes_files, routes_media, routes_models
+from localagent.web import routes_chat, routes_extensions, routes_files, routes_media, routes_models
 from localagent.web.ws import EventHub
 
 
@@ -93,6 +93,9 @@ def create_app(cfg: LocalAgentConfig, initial_cwd: Path | None = None) -> FastAP
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await state.runtime.initialize(resume_latest=False)
+        from localagent.tools.mcp_client import get_mcp_manager
+
+        get_mcp_manager().sync_from_config(cfg.mcp_servers)
         if cfg.server.auto_start:
             asyncio.create_task(state.server_mgr.start(preload=True))
         yield
@@ -116,6 +119,7 @@ def create_app(cfg: LocalAgentConfig, initial_cwd: Path | None = None) -> FastAP
     )
 
     app.include_router(routes_chat.build_router(state))
+    app.include_router(routes_extensions.build_router(state))
     app.include_router(routes_files.build_router(state))
     app.include_router(routes_media.build_router(state))
     app.include_router(routes_models.build_router(state))

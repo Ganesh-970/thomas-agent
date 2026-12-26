@@ -114,9 +114,20 @@ class PermissionsConfig(BaseModel):
 
 
 class MCPServerConfig(BaseModel):
-    command: str
+    transport: str = "stdio"  # stdio | http
+    command: str = ""
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+    env_passthrough: list[str] = Field(default_factory=list)
+    cwd: str = ""
+    url: str = ""
+    headers: dict[str, str] = Field(default_factory=dict)
+
+
+class PluginStateConfig(BaseModel):
+    enabled: bool = False
+    env: dict[str, str] = Field(default_factory=dict)
+    mcp_server: str = ""
 
 
 class LocalAgentConfig(BaseModel):
@@ -128,6 +139,7 @@ class LocalAgentConfig(BaseModel):
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     hooks: list[dict[str, Any]] = Field(default_factory=list)
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
+    plugins: dict[str, PluginStateConfig] = Field(default_factory=dict)
     project_root: Path = Field(default_factory=find_project_root)
 
     def resolve_dir(self, rel_or_abs: str) -> Path:

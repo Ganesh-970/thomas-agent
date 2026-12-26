@@ -1,9 +1,12 @@
-"""Claude Code-style reusable skills system (local SKILL.md + explicit GitHub skill installer)."""
+"""Reusable skills system (System + Personal SKILL.md, GitHub/local/ZIP import, create/delete)."""
 
 from __future__ import annotations
 
 import asyncio
+import io
 import re
+import shutil
+import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -14,10 +17,28 @@ from localagent.config import LocalAgentConfig
 from localagent.tools.registry import ToolContext, ToolRegistry, ToolSpec
 
 
-def skills_dir(cfg: LocalAgentConfig) -> Path:
+def system_skills_dir(cfg: LocalAgentConfig) -> Path:
     d = cfg.project_root / "skills"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def personal_skills_dir() -> Path:
+    d = Path.home() / ".thomas-agent" / "skills"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def skills_dir(cfg: LocalAgentConfig) -> Path:
+    """Default system skills dir (kept for backward compatibility)."""
+    return system_skills_dir(cfg)
+
+
+def _slugify(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-") or "skill"
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -34,23 +55,213 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return meta, parts[2].strip()
 
 
-def list_installed_skills(cfg: LocalAgentConfig) -> list[dict[str, Any]]:
-    root = skills_dir(cfg)
+def _scan_dir(root: Path, scope: str) -> list[dict[str, Any]]:
+    if not root.exists():
+        return []
     out: list[dict[str, Any]] = []
     for skill_md in sorted(root.rglob("SKILL.md")):
         try:
             text = skill_md.read_text(encoding="utf-8", errors="replace")
-            meta, _ = _parse_frontmatter(text)
+            meta, body = _parse_frontmatter(text)
             out.append(
                 {
                     "name": meta.get("name") or skill_md.parent.name,
                     "description": meta.get("description", ""),
+                    "scope": scope,
                     "path": str(skill_md),
+                    "bytes": len(text.encode("utf-8")),
+                    "instructions": body[:16000],
                 }
             )
         except OSError:
             continue
     return out
+
+
+def list_installed_skills(cfg: LocalAgentConfig, scope: str | None = None) -> list[dict[str, Any]]:
+    """List installed skills across system (<project_root>/skills) and personal (~/.thomas-agent/skills)."""
+    s = (scope or "all").lower().strip()
+    out: list[dict[str, Any]] = []
+    if s in {"all", "system"}:
+        out.extend(_scan_dir(system_skills_dir(cfg), "system"))
+    if s in {"all", "personal"}:
+        out.extend(_scan_dir(personal_skills_dir(), "personal"))
+    return out
+
+
+def _target_root(cfg: LocalAgentConfig, scope: str) -> Path:
+    return system_skills_dir(cfg) if scope.lower() == "system" else personal_skills_dir()
+
+
+def get_skill(cfg: LocalAgentConfig, name: str) -> dict[str, Any]:
+    target = name.strip().lower()
+    for s in list_installed_skills(cfg):
+        if s["name"].lower() == target or Path(s["path"]).parent.name.lower() == target:
+            text = Path(s["path"]).read_text(encoding="utf-8", errors="replace")
+            meta, body = _parse_frontmatter(text)
+            return {
+                "name": s["name"],
+                "description": meta.get("description", ""),
+                "scope": s["scope"],
+                "path": s["path"],
+                "raw": text,
+                "instructions": body[:16000],
+            }
+    raise FileNotFoundError(f"Skill '{name}' not found.")
+
+
+def delete_skill(cfg: LocalAgentConfig, name: str, scope: str = "personal") -> bool:
+    if scope.lower() != "personal":
+        raise ValueError("Only personal skills can be deleted.")
+    target = name.strip().lower()
+    root = personal_skills_dir()
+    for s in _scan_dir(root, "personal"):
+        folder = Path(s["path"]).parent
+        if s["name"].lower() == target or folder.name.lower() == target:
+            if folder.resolve() != root.resolve() and root.resolve() in folder.resolve().parents:
+                shutil.rmtree(folder)
+                return True
+    return False
+
+
+def create_skill(
+    cfg: LocalAgentConfig,
+    name: str,
+    description: str,
+    instructions: str,
+    scope: str = "personal",
+) -> dict[str, Any]:
+    slug = _slugify(name)
+    root = _target_root(cfg, scope)
+    dest_dir = root / slug
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_file = dest_dir / "SKILL.md"
+    content = f"---\nname: {name.strip()}\ndescription: {description.strip()}\n---\n\n{instructions.strip()}\n"
+    dest_file.write_text(content, encoding="utf-8")
+    return {
+        "name": name.strip(),
+        "description": description.strip(),
+        "scope": "system" if scope.lower() == "system" else "personal",
+        "path": str(dest_file),
+        "bytes": len(content.encode("utf-8")),
+    }
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest_dir: Path) -> None:
+    dest_resolved = dest_dir.resolve()
+    for member in zf.infolist():
+        target = (dest_dir / member.filename).resolve()
+        if target != dest_resolved and dest_resolved not in target.parents:
+            raise ValueError(f"Unsafe path in ZIP archive: {member.filename}")
+    zf.extractall(dest_dir)
+
+
+def install_skill_from_zip_bytes(
+    cfg: LocalAgentConfig,
+    data: bytes,
+    filename: str = "skill.zip",
+    name: str | None = None,
+    scope: str = "personal",
+) -> dict[str, Any]:
+    root = _target_root(cfg, scope)
+    if filename.lower().endswith(".md"):
+        content = data.decode("utf-8", errors="replace")
+        meta, _ = _parse_frontmatter(content)
+        skill_name = _slugify(name or meta.get("name") or Path(filename).stem)
+        dest_dir = root / skill_name
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_dir / "SKILL.md"
+        dest_file.write_text(content, encoding="utf-8")
+        return {
+            "name": meta.get("name") or skill_name,
+            "description": meta.get("description", ""),
+            "scope": "system" if scope.lower() == "system" else "personal",
+            "path": str(dest_file),
+            "bytes": len(data),
+        }
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        skill_entries = [m for m in zf.namelist() if Path(m).name.upper() == "SKILL.MD"]
+        if not skill_entries:
+            raise ValueError("ZIP archive does not contain a SKILL.md file.")
+        first = skill_entries[0]
+        inferred = Path(first).parent.name or Path(filename).stem
+        skill_name = _slugify(name or inferred)
+        dest_dir = root / skill_name
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        _safe_extract_zip(zf, dest_dir)
+        found = list(dest_dir.rglob("SKILL.md"))
+        if not found:
+            raise ValueError("Could not locate extracted SKILL.md.")
+        text = found[0].read_text(encoding="utf-8", errors="replace")
+        meta, _ = _parse_frontmatter(text)
+        return {
+            "name": meta.get("name") or skill_name,
+            "description": meta.get("description", ""),
+            "scope": "system" if scope.lower() == "system" else "personal",
+            "path": str(found[0]),
+            "bytes": len(text.encode("utf-8")),
+        }
+
+
+def install_skill_from_local(
+    cfg: LocalAgentConfig,
+    source_path: str,
+    name: str | None = None,
+    scope: str = "personal",
+) -> dict[str, Any]:
+    src = Path(source_path).expanduser().resolve()
+    if not src.exists():
+        raise FileNotFoundError(f"Path not found: {src}")
+    root = _target_root(cfg, scope)
+
+    if src.is_file() and src.suffix.lower() == ".zip":
+        return install_skill_from_zip_bytes(cfg, src.read_bytes(), src.name, name=name, scope=scope)
+
+    if src.is_file() and src.suffix.lower() == ".md":
+        content = src.read_text(encoding="utf-8", errors="replace")
+        meta, _ = _parse_frontmatter(content)
+        skill_name = _slugify(name or meta.get("name") or src.parent.name or src.stem)
+        dest_dir = root / skill_name
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_dir / "SKILL.md"
+        dest_file.write_text(content, encoding="utf-8")
+        return {
+            "name": meta.get("name") or skill_name,
+            "description": meta.get("description", ""),
+            "scope": "system" if scope.lower() == "system" else "personal",
+            "path": str(dest_file),
+            "bytes": len(content.encode("utf-8")),
+        }
+
+    if src.is_dir():
+        skill_md = src / "SKILL.md"
+        if not skill_md.exists():
+            matches = list(src.rglob("SKILL.md"))
+            if not matches:
+                raise ValueError(f"No SKILL.md found in directory: {src}")
+            src = matches[0].parent
+            skill_md = matches[0]
+        content = skill_md.read_text(encoding="utf-8", errors="replace")
+        meta, _ = _parse_frontmatter(content)
+        skill_name = _slugify(name or meta.get("name") or src.name)
+        dest_dir = root / skill_name
+        if dest_dir.resolve() != src.resolve():
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.copytree(src, dest_dir)
+        dest_file = dest_dir / "SKILL.md"
+        return {
+            "name": meta.get("name") or skill_name,
+            "description": meta.get("description", ""),
+            "scope": "system" if scope.lower() == "system" else "personal",
+            "path": str(dest_file),
+            "bytes": len(content.encode("utf-8")),
+        }
+
+    raise ValueError(f"Unsupported local skill path: {src}")
 
 
 def normalize_github_skill_url(url_or_repo: str) -> tuple[str, str]:
@@ -69,9 +280,15 @@ def normalize_github_skill_url(url_or_repo: str) -> tuple[str, str]:
                 branch = parts[3]
                 sub = "/".join(parts[4:])
                 if sub.endswith(".md"):
-                    return f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{sub}", Path(sub).parent.name or repo
+                    return (
+                        f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{sub}",
+                        Path(sub).parent.name or repo,
+                    )
                 path = f"{sub}/SKILL.md" if sub else "SKILL.md"
-                return f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}", Path(sub).name or repo
+                return (
+                    f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}",
+                    Path(sub).name or repo,
+                )
             return f"https://raw.githubusercontent.com/{owner}/{repo}/main/SKILL.md", repo
 
     m = re.match(r"^([\w.-]+)/([\w.-]+)$", s)
@@ -86,10 +303,11 @@ async def install_skill_from_github(
     cfg: LocalAgentConfig,
     url_or_repo: str,
     name: str | None = None,
+    scope: str = "personal",
 ) -> dict[str, Any]:
-    """Explicitly fetch a SKILL.md from GitHub and store it locally under skills/<name>/SKILL.md."""
+    """Explicitly fetch a SKILL.md from GitHub and store it locally (personal by default)."""
     raw_url, inferred_name = normalize_github_skill_url(url_or_repo)
-    skill_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", (name or inferred_name).strip()).strip("-") or "skill"
+    skill_name = _slugify(name or inferred_name)
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         resp = await client.get(raw_url)
@@ -99,7 +317,7 @@ async def install_skill_from_github(
             raise RuntimeError(f"Could not fetch skill from {raw_url} (HTTP {resp.status_code})")
         content = resp.text
 
-    dest_dir = skills_dir(cfg) / skill_name
+    dest_dir = _target_root(cfg, scope) / skill_name
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_file = dest_dir / "SKILL.md"
     await asyncio.to_thread(dest_file.write_text, content, encoding="utf-8")
@@ -107,6 +325,7 @@ async def install_skill_from_github(
     return {
         "name": meta.get("name") or skill_name,
         "description": meta.get("description", ""),
+        "scope": "system" if scope.lower() == "system" else "personal",
         "path": str(dest_file),
         "source_url": raw_url,
         "bytes": len(content.encode("utf-8")),
@@ -114,22 +333,22 @@ async def install_skill_from_github(
 
 
 async def tool_list_skills(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    return {"skills": list_installed_skills(ctx.cfg), "skills_dir": str(skills_dir(ctx.cfg))}
+    return {
+        "skills": list_installed_skills(ctx.cfg),
+        "system_dir": str(system_skills_dir(ctx.cfg)),
+        "personal_dir": str(personal_skills_dir()),
+    }
 
 
 async def tool_load_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    target_name = str(args["name"]).strip().lower()
-    for s in list_installed_skills(ctx.cfg):
-        if s["name"].lower() == target_name or Path(s["path"]).parent.name.lower() == target_name:
-            text = Path(s["path"]).read_text(encoding="utf-8", errors="replace")
-            meta, body = _parse_frontmatter(text)
-            return {
-                "name": s["name"],
-                "description": meta.get("description", ""),
-                "path": s["path"],
-                "instructions": body[:16000],
-            }
-    raise FileNotFoundError(f"Skill '{args['name']}' not found in {skills_dir(ctx.cfg)}.")
+    info = get_skill(ctx.cfg, str(args["name"]))
+    return {
+        "name": info["name"],
+        "description": info["description"],
+        "scope": info["scope"],
+        "path": info["path"],
+        "instructions": info["instructions"],
+    }
 
 
 async def tool_install_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -138,12 +357,12 @@ async def tool_install_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str
     decision = await ctx.permissions.request_approval(
         tool_name="install_skill_from_github",
         summary=f"Download SKILL.md from GitHub: {url}",
-        preview=f"Source: {url}\nDestination: {skills_dir(ctx.cfg)}",
+        preview=f"Source: {url}\nDestination: {personal_skills_dir()}",
         preview_kind="command",
     )
     if not decision.approved:
         return {"approved": False, "reason": decision.reason}
-    res = await install_skill_from_github(ctx.cfg, url, name=name)
+    res = await install_skill_from_github(ctx.cfg, url, name=name, scope="personal")
     res["approved"] = True
     return res
 
@@ -152,7 +371,7 @@ def register_all(reg: ToolRegistry) -> None:
     reg.register(
         ToolSpec(
             name="list_skills",
-            description="List locally installed SKILL.md skills.",
+            description="List locally installed SKILL.md skills (system and personal).",
             parameters={"type": "object", "properties": {}},
             handler=tool_list_skills,
             read_only=True,
