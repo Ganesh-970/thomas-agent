@@ -6,11 +6,32 @@ import { ExtensionsPanel, ExtSubTab } from './components/ExtensionsPanel';
 import { FileTree } from './components/FileTree';
 import { ImageStudio } from './components/ImageStudio';
 import { ModelManager } from './components/ModelManager';
+import {
+  ComputerUsePanel,
+  KnowledgeBrainPanel,
+  MultiAgentPanel,
+  PRReviewerPanel,
+  ProjectBuilderPanel,
+  SettingsPanel,
+  TerminalPanel,
+} from './components/OSPanels';
 import { RedMascot } from './components/RedMascot';
 import { StatusBar } from './components/StatusBar';
 import { StreamEvent, useSessionStream } from './hooks/useSessionStream';
 
-type Tab = 'chat' | 'diff' | 'media' | 'models' | 'extensions';
+type Tab =
+  | 'chat'
+  | 'builder'
+  | 'reviewer'
+  | 'brain'
+  | 'multiagent'
+  | 'computer'
+  | 'diff'
+  | 'media'
+  | 'models'
+  | 'extensions'
+  | 'terminal'
+  | 'settings';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('chat');
@@ -145,14 +166,18 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <div className="topbar">
+      <div className="topbar" style={{ overflowX: 'auto' }}>
         <span className="brand">
           <RedMascot active={preparing || streaming} />
           {appName}
         </span>
         <button className={`tab-btn ${tab === 'chat' ? 'active' : ''}`} onClick={() => setTab('chat')}>Chat</button>
-        <button className={`tab-btn ${tab === 'diff' ? 'active' : ''}`} onClick={loadGitDiff}>Diff / File</button>
-        <button className={`tab-btn ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>Image Studio</button>
+        <button className={`tab-btn ${tab === 'builder' ? 'active' : ''}`} onClick={() => setTab('builder')}>Builder</button>
+        <button className={`tab-btn ${tab === 'reviewer' ? 'active' : ''}`} onClick={() => setTab('reviewer')}>PR Review</button>
+        <button className={`tab-btn ${tab === 'brain' ? 'active' : ''}`} onClick={() => setTab('brain')}>Knowledge</button>
+        <button className={`tab-btn ${tab === 'multiagent' ? 'active' : ''}`} onClick={() => setTab('multiagent')}>Agents</button>
+        <button className={`tab-btn ${tab === 'computer' ? 'active' : ''}`} onClick={() => setTab('computer')}>Desktop</button>
+        <button className={`tab-btn ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>Media</button>
         <button className={`tab-btn ${tab === 'models' ? 'active' : ''}`} onClick={() => setTab('models')}>Models</button>
         <button
           className={`tab-btn ${tab === 'extensions' ? 'active' : ''}`}
@@ -161,8 +186,11 @@ export default function App() {
             setTab('extensions');
           }}
         >
-          Plugins · Skills · MCPs
+          Marketplace
         </button>
+        <button className={`tab-btn ${tab === 'terminal' ? 'active' : ''}`} onClick={() => setTab('terminal')}>Terminal</button>
+        <button className={`tab-btn ${tab === 'diff' ? 'active' : ''}`} onClick={loadGitDiff}>Files</button>
+        <button className={`tab-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>Settings</button>
         <div style={{ marginLeft: 'auto' }} className="row">
           <button className="btn small" onClick={toggleMode}>Mode: {mode.toUpperCase()}</button>
           <button className="btn small" onClick={toggleAuto}>Auto-Approve: {autoApprove ? 'ON' : 'OFF'}</button>
@@ -202,9 +230,16 @@ export default function App() {
               }}
             />
           )}
+          {tab === 'builder' && <ProjectBuilderPanel />}
+          {tab === 'reviewer' && <PRReviewerPanel />}
+          {tab === 'brain' && <KnowledgeBrainPanel />}
+          {tab === 'multiagent' && <MultiAgentPanel />}
+          {tab === 'computer' && <ComputerUsePanel />}
           {tab === 'diff' && <DiffViewer diffText={diffText} title={diffTitle} />}
           {tab === 'media' && <ImageStudio lastEvent={lastMediaEvent} />}
           {tab === 'models' && <ModelManager info={modelInfo} onRefresh={loadModels} />}
+          {tab === 'terminal' && <TerminalPanel />}
+          {tab === 'settings' && <SettingsPanel />}
           {tab === 'extensions' && (
             <ExtensionsPanel
               initialTab={extTab}

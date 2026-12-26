@@ -17,7 +17,7 @@ from localagent.runtime.events import AgentEvent
 from localagent.runtime.loop import AgentRuntime
 from localagent.runtime.permissions import ApprovalDecision, ApprovalRequest
 from localagent.server.manager import ModelServerManager
-from localagent.web import routes_chat, routes_extensions, routes_files, routes_media, routes_models
+from localagent.web import routes_chat, routes_extensions, routes_files, routes_media, routes_models, routes_os
 from localagent.web.ws import EventHub
 
 
@@ -123,6 +123,7 @@ def create_app(cfg: LocalAgentConfig, initial_cwd: Path | None = None) -> FastAP
     app.include_router(routes_files.build_router(state))
     app.include_router(routes_media.build_router(state))
     app.include_router(routes_models.build_router(state))
+    app.include_router(routes_os.build_router(state))
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:

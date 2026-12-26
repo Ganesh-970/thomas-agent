@@ -69,7 +69,9 @@ class SessionStore:
             );
             """
         )
-        await self._conn.commit()
+        from localagent.runtime.migrations import apply_migrations
+
+        await apply_migrations(self._conn)
 
     async def close(self) -> None:
         if self._conn is not None:

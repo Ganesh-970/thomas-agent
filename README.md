@@ -12,6 +12,23 @@ Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an
 
 ---
 
+## Master OS Modules (`v0.2.0` — Local-First AI Operating System)
+
+All modules run inside the single unified FastAPI + React/Vite app (`localagent web` → `http://127.0.0.1:8091`) and share the single SQLite database (`data/sessions.sqlite`) via idempotent migrations:
+
+- **Autonomous Project Builder** (`Builder` tab) — Natural-language app planning, real FastAPI + SQLite + React/Vite scaffolding, syntax checks, security audit, pause/resume/cancel, and `BUILD_REPORT.md`.
+- **AI GitHub PR Reviewer** (`PR Review` tab) — Detects GitHub remotes, lists PRs, analyzes diffs across security/logic/perf/duplication/test gaps with Severity & Confidence, patch preview/apply/revert (never auto-pushes).
+- **Personal Knowledge Brain** (`Knowledge` tab) — Multi-collection local RAG (PDF, DOCX, PPTX, XLSX, CSV, MD, TXT, code), SHA-256 change/dup detection, hybrid TF-IDF + keyword search with citations & explicit "not found" honesty.
+- **Smart Hardware & Model Optimizer** (`Settings` tab) — Live CPU/RAM/disk/GPU/VRAM/utilization detection with model & `llama.cpp` tuning recommendations, low-memory warnings, and CPU fallback.
+- **Multi-Agent Control Center** (`Agents` tab) — Coordinated 6-agent DAG (`Architect`, `Developer`, `Tester`, `Security`, `Reviewer`, `Research`) with dependencies, file locks, structured messaging, and cancellation.
+- **Computer Use & Desktop Automation** (`Desktop` tab) — Strictly consent- and approval-gated screenshot capture, URL opening, app launching, pause/resume/stop, and SQLite audit history.
+- **Plugins, Skills Marketplace & MCPs** (`Marketplace` tab) — 19 plugins with real OAuth 2.0 + PKCE & `gh` web login (Google Drive, Calendar, Gmail, Canva, Figma, GitHub, Notion, Slack, Linear, Supabase, etc.), validated skills with SHA-256 & rollback, and STDIO / Streamable HTTP MCP servers.
+- **Integrated Terminal** (`Terminal` tab) — Local shell execution with destructive-command blocking.
+
+Documentation: [Master Upgrade Roadmap](docs/MASTER_UPGRADE_ROADMAP.md) · [Master Architecture](docs/MASTER_ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+---
+
 ## Measured Speed (RTX 3050 Laptop GPU · 4 GB VRAM · Windows)
 
 | Path | Measured | Budget | Status |

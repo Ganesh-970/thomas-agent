@@ -1,0 +1,426 @@
+"""Unified FastAPI router exposing Thomas Agent OS services (Phases 1–7 + Terminal + Settings)."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+
+from localagent.os.computer_use import ComputerUseService
+from localagent.os.hardware_optimizer import get_full_hardware_report
+from localagent.os.knowledge_brain import KnowledgeBrainService
+from localagent.os.marketplace import SkillsMarketplaceService, validate_skill_package
+from localagent.os.multi_agent import SPECIALIST_AGENTS, MultiAgentCoordinator
+from localagent.os.pr_reviewer import (
+    PRReviewerService,
+    detect_github_remote,
+    get_local_git_diff,
+    list_github_prs,
+)
+from localagent.os.project_builder import ProjectBuilderService
+
+
+def _conn(state: Any):
+    return state.runtime.store._require()
+
+
+# ---------------- Request Models ----------------
+class BuilderCreateBody(BaseModel):
+    name: str
+    description: str
+    target_dir: str | None = None
+
+
+class BuilderControlBody(BaseModel):
+    action: str  # pause | cancel | resume
+
+
+class ReviewDiffBody(BaseModel):
+    repo: str = "local"
+    title: str = "Local Diff Review"
+    diff_text: str = ""
+    pr_number: int | None = None
+
+
+class KBCollectionBody(BaseModel):
+    name: str
+    description: str = ""
+
+
+class KBSearchBody(BaseModel):
+    query: str
+    collection_id: str | None = None
+    top_k: int = 8
+
+
+class MARunBody(BaseModel):
+    goal: str
+    token_budget: int = 64000
+
+
+class CUCreateBody(BaseModel):
+    goal: str
+    consent_granted: bool = False
+
+
+class CUConsentBody(BaseModel):
+    granted: bool
+
+
+class CUStatusBody(BaseModel):
+    status: str  # active | paused | stopped | completed
+
+
+class CUActionBody(BaseModel):
+    action_type: str
+    params: dict[str, Any] = {}
+    approved: bool = False
+
+
+class MarketplaceInstallBody(BaseModel):
+    name: str
+    description: str
+    instructions: str
+    version: str = "1.0.0"
+    author: str = "local"
+    license: str = "MIT"
+    category: str = "Automation"
+    permissions: list[str] = []
+
+
+class MarketplaceDisableBody(BaseModel):
+    disabled: bool
+
+
+class TerminalRunBody(BaseModel):
+    command: str
+    confirm_destructive: bool = False
+
+
+class SettingsUpdateBody(BaseModel):
+    app_name: str | None = None
+    default_mode: str | None = None
+    auto_approve: bool | None = None
+    ctx_size: int | None = None
+    gpu_layers: int | None = None
+
+
+def build_router(state: Any) -> APIRouter:
+    r = APIRouter(prefix="/api/os", tags=["os"])
+
+    # ---------------- Phase 1: Project Builder ----------------
+    def _builder() -> ProjectBuilderService:
+        return ProjectBuilderService(_conn(state), state.cfg.data_path / "generated_projects")
+
+    @r.get("/builder/projects")
+    async def builder_list() -> dict[str, Any]:
+        return {"projects": await _builder().list_projects()}
+
+    @r.post("/builder/projects")
+    async def builder_create(body: BuilderCreateBody) -> dict[str, Any]:
+        if not body.name.strip() or not body.description.strip():
+            raise HTTPException(status_code=400, detail="Project name and description are required.")
+        proj = await _builder().create_project(body.name, body.description, body.target_dir)
+        return {"ok": True, "project": proj}
+
+    @r.get("/builder/projects/{project_id}")
+    async def builder_get(project_id: str) -> dict[str, Any]:
+        try:
+            return {"project": await _builder().get_project(project_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/builder/projects/{project_id}/run")
+    async def builder_run(project_id: str) -> dict[str, Any]:
+        try:
+            proj = await _builder().execute_project(project_id)
+            return {"ok": True, "project": proj}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/builder/projects/{project_id}/control")
+    async def builder_control(project_id: str, body: BuilderControlBody) -> dict[str, Any]:
+        svc = _builder()
+        svc.set_control(project_id, body.action)
+        if body.action == "resume":
+            proj = await svc.execute_project(project_id)
+            return {"ok": True, "project": proj}
+        return {"ok": True, "action": body.action}
+
+    # ---------------- Phase 2: GitHub PR Reviewer ----------------
+    def _reviewer() -> PRReviewerService:
+        return PRReviewerService(_conn(state), state.cfg.data_path / "pr_backups")
+
+    @r.get("/reviewer/meta")
+    async def reviewer_meta() -> dict[str, Any]:
+        remote = await detect_github_remote(state.runtime.cwd)
+        prs = await list_github_prs(state.runtime.cwd)
+        reviews = await _reviewer().list_reviews()
+        return {"remote_url": remote, "prs": prs, "reviews": reviews}
+
+    @r.post("/reviewer/analyze")
+    async def reviewer_analyze(body: ReviewDiffBody) -> dict[str, Any]:
+        diff_text = body.diff_text.strip()
+        if not diff_text:
+            diff_text = await get_local_git_diff(state.runtime.cwd)
+        if not diff_text:
+            raise HTTPException(status_code=400, detail="No diff provided and local working tree is clean.")
+        rev = await _reviewer().review_diff(
+            repo=body.repo or "local",
+            title=body.title or "Local Diff Review",
+            diff_text=diff_text,
+            pr_number=body.pr_number,
+        )
+        return {"ok": True, "review": rev}
+
+    @r.get("/reviewer/reviews/{review_id}")
+    async def reviewer_get(review_id: str) -> dict[str, Any]:
+        try:
+            return {"review": await _reviewer().get_review(review_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/reviewer/findings/{finding_id}/apply")
+    async def reviewer_apply(finding_id: str) -> dict[str, Any]:
+        try:
+            return await _reviewer().apply_finding_patch(finding_id, state.runtime.cwd)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.post("/reviewer/findings/{finding_id}/revert")
+    async def reviewer_revert(finding_id: str) -> dict[str, Any]:
+        try:
+            return await _reviewer().revert_finding_patch(finding_id, state.runtime.cwd)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ---------------- Phase 3: Personal Knowledge Brain ----------------
+    def _brain() -> KnowledgeBrainService:
+        return KnowledgeBrainService(_conn(state))
+
+    @r.get("/brain/collections")
+    async def brain_collections() -> dict[str, Any]:
+        return {"collections": await _brain().list_collections()}
+
+    @r.post("/brain/collections")
+    async def brain_create_collection(body: KBCollectionBody) -> dict[str, Any]:
+        if not body.name.strip():
+            raise HTTPException(status_code=400, detail="Collection name is required.")
+        try:
+            return {"ok": True, "collection": await _brain().create_collection(body.name, body.description)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.get("/brain/documents")
+    async def brain_docs(collection_id: str = "") -> dict[str, Any]:
+        return {"documents": await _brain().list_documents(collection_id or None)}
+
+    @r.post("/brain/upload")
+    async def brain_upload(
+        file: UploadFile = File(...),
+        collection_id: str = Form("personal-docs"),
+    ) -> dict[str, Any]:
+        data = await file.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="Empty file.")
+        try:
+            res = await _brain().ingest_bytes(collection_id, file.filename or "document.txt", data)
+            return {"ok": True, **res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.delete("/brain/documents/{document_id}")
+    async def brain_delete_doc(document_id: str) -> dict[str, Any]:
+        ok = await _brain().delete_document(document_id)
+        return {"ok": ok}
+
+    @r.post("/brain/search")
+    async def brain_search(body: KBSearchBody) -> dict[str, Any]:
+        return await _brain().search(body.query, collection_id=body.collection_id, top_k=body.top_k)
+
+    # ---------------- Phase 4: Hardware & Model Optimizer ----------------
+    @r.get("/hardware/report")
+    async def hardware_report() -> dict[str, Any]:
+        return await asyncio.to_thread(get_full_hardware_report, str(state.cfg.models_path))
+
+    # ---------------- Phase 5: Multi-Agent Collaboration ----------------
+    def _ma() -> MultiAgentCoordinator:
+        return MultiAgentCoordinator(_conn(state))
+
+    @r.get("/multiagent/agents")
+    async def ma_agents() -> dict[str, Any]:
+        return {"agents": SPECIALIST_AGENTS, "runs": await _ma().list_runs()}
+
+    @r.post("/multiagent/runs")
+    async def ma_create(body: MARunBody) -> dict[str, Any]:
+        if not body.goal.strip():
+            raise HTTPException(status_code=400, detail="Goal is required.")
+        run = await _ma().create_run(body.goal, token_budget=body.token_budget)
+        return {"ok": True, "run": run}
+
+    @r.get("/multiagent/runs/{run_id}")
+    async def ma_get(run_id: str) -> dict[str, Any]:
+        try:
+            return {"run": await _ma().get_run(run_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/multiagent/runs/{run_id}/execute")
+    async def ma_execute(run_id: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, "run": await _ma().execute_run(run_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/multiagent/runs/{run_id}/cancel")
+    async def ma_cancel(run_id: str) -> dict[str, Any]:
+        _ma().cancel_run(run_id)
+        return {"ok": True}
+
+    # ---------------- Phase 6: Computer Use ----------------
+    def _cu() -> ComputerUseService:
+        return ComputerUseService(_conn(state), state.cfg.data_path / "screenshots")
+
+    @r.get("/computer/sessions")
+    async def cu_list() -> dict[str, Any]:
+        return {"sessions": await _cu().list_sessions()}
+
+    @r.post("/computer/sessions")
+    async def cu_create(body: CUCreateBody) -> dict[str, Any]:
+        return {"ok": True, "session": await _cu().create_session(body.goal, body.consent_granted)}
+
+    @r.get("/computer/sessions/{session_id}")
+    async def cu_get(session_id: str) -> dict[str, Any]:
+        try:
+            return {"session": await _cu().get_session(session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/computer/sessions/{session_id}/consent")
+    async def cu_consent(session_id: str, body: CUConsentBody) -> dict[str, Any]:
+        return {"ok": True, "session": await _cu().set_consent(session_id, body.granted)}
+
+    @r.post("/computer/sessions/{session_id}/status")
+    async def cu_status(session_id: str, body: CUStatusBody) -> dict[str, Any]:
+        try:
+            return {"ok": True, "session": await _cu().set_status(session_id, body.status)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.post("/computer/sessions/{session_id}/action")
+    async def cu_action(session_id: str, body: CUActionBody) -> dict[str, Any]:
+        return await _cu().record_and_execute(session_id, body.action_type, body.params, approved=body.approved)
+
+    # ---------------- Phase 7: Community Skills Marketplace ----------------
+    def _mkt() -> SkillsMarketplaceService:
+        return SkillsMarketplaceService(_conn(state), state.cfg)
+
+    @r.get("/marketplace/skills")
+    async def mkt_list(q: str = "", category: str = "") -> dict[str, Any]:
+        return await _mkt().list_marketplace(query=q, category=category)
+
+    @r.post("/marketplace/validate")
+    async def mkt_validate(body: MarketplaceInstallBody) -> dict[str, Any]:
+        md = f"---\nname: {body.name}\ndescription: {body.description}\n---\n\n{body.instructions}\n"
+        return validate_skill_package(md)
+
+    @r.post("/marketplace/install")
+    async def mkt_install(body: MarketplaceInstallBody) -> dict[str, Any]:
+        try:
+            return await _mkt().install_validated_skill(
+                name=body.name,
+                description=body.description,
+                instructions=body.instructions,
+                version=body.version,
+                author=body.author,
+                license_name=body.license,
+                category=body.category,
+                permissions=body.permissions,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.post("/marketplace/skills/{slug}/disable")
+    async def mkt_disable(slug: str, body: MarketplaceDisableBody) -> dict[str, Any]:
+        return await _mkt().set_disabled(slug, body.disabled)
+
+    @r.post("/marketplace/skills/{slug}/rollback")
+    async def mkt_rollback(slug: str) -> dict[str, Any]:
+        try:
+            return await _mkt().rollback(slug)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.delete("/marketplace/skills/{slug}")
+    async def mkt_uninstall(slug: str) -> dict[str, Any]:
+        return await _mkt().uninstall(slug)
+
+    # ---------------- Integrated Terminal ----------------
+    @r.post("/terminal/run")
+    async def terminal_run(body: TerminalRunBody) -> dict[str, Any]:
+        cmd = body.command.strip()
+        if not cmd:
+            raise HTTPException(status_code=400, detail="Command is empty.")
+        # Block destructive commands unless explicitly confirmed
+        for pat in state.cfg.permissions.destructive_patterns:
+            if re.search(pat, cmd) and not body.confirm_destructive:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Destructive command blocked. Confirm explicitly to proceed.",
+                )
+        proc = await asyncio.create_subprocess_shell(
+            cmd,
+            cwd=str(state.runtime.cwd),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+        except TimeoutError:
+            proc.kill()
+            return {"ok": False, "returncode": -1, "stdout": "", "stderr": "Command timed out after 30s."}
+        return {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "stdout": out.decode("utf-8", errors="replace")[:20000],
+            "stderr": err.decode("utf-8", errors="replace")[:20000],
+            "cwd": str(state.runtime.cwd),
+        }
+
+    # ---------------- Settings ----------------
+    @r.get("/settings")
+    async def get_settings() -> dict[str, Any]:
+        return {
+            "app": state.cfg.app.model_dump(),
+            "server": {
+                "host": state.cfg.server.host,
+                "swap_port": state.cfg.server.swap_port,
+                "web_port": state.cfg.server.web_port,
+                "ctx_size": state.cfg.server.ctx_size,
+                "gpu_layers": state.cfg.server.gpu_layers,
+            },
+            "models": state.cfg.models.model_dump(),
+            "cwd": str(state.runtime.cwd),
+        }
+
+    @r.post("/settings")
+    async def update_settings(body: SettingsUpdateBody) -> dict[str, Any]:
+        if body.app_name:
+            state.cfg.app.name = body.app_name.strip()
+        if body.default_mode in {"normal", "plan"}:
+            state.cfg.app.default_mode = body.default_mode
+            state.runtime.set_mode(body.default_mode)
+        if body.auto_approve is not None:
+            state.cfg.app.auto_approve = body.auto_approve
+            state.runtime.permissions.auto_approve = body.auto_approve
+        if body.ctx_size and body.ctx_size >= 1024:
+            state.cfg.server.ctx_size = int(body.ctx_size)
+        if body.gpu_layers is not None and body.gpu_layers >= 0:
+            state.cfg.server.gpu_layers = int(body.gpu_layers)
+        state.cfg.save()
+        return await get_settings()
+
+    return r
