@@ -147,3 +147,54 @@ def test_mcps_stdio_http_json_crud(tmp_path: Path, monkeypatch) -> None:
         # Delete
         assert client.delete("/api/mcps/json-srv").status_code == 200
         assert all(s["name"] != "json-srv" for s in client.get("/api/mcps").json()["servers"])
+
+
+def test_parse_owner_repo_and_github_missing_skill_no_retry(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    import httpx
+
+    from localagent.tools.skills import _parse_owner_repo, install_skill_from_github
+
+    assert _parse_owner_repo("https://github.com/Ganesh-970/clipvault") == ("Ganesh-970", "clipvault")
+    assert _parse_owner_repo("Ganesh-970/clipvault") == ("Ganesh-970", "clipvault")
+
+    # Mock 404 on raw SKILL.md and empty tree on GitHub API
+    r404 = MagicMock(status_code=404, text="Not Found")
+    rtree = MagicMock(status_code=200)
+    rtree.json.return_value = {"tree": [{"path": "README.md", "type": "blob"}]}
+
+    async def fake_get(self, url, **kwargs):
+        if "api.github.com" in url:
+            return rtree
+        return r404
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    try:
+        asyncio.run(install_skill_from_github(cfg, "https://github.com/Ganesh-970/clipvault"))
+        raise AssertionError("Expected FileNotFoundError")
+    except FileNotFoundError as exc:
+        assert "does not contain a SKILL.md" in str(exc)
+        assert "/skill create" in str(exc)
+
+    # Also verify fallback finds nested SKILL.md via GitHub API
+    rtree_found = MagicMock(status_code=200)
+    rtree_found.json.return_value = {"tree": [{"path": "skills/my-skill/SKILL.md", "type": "blob"}]}
+    r_ok = MagicMock(status_code=200, text="---\nname: my-skill\ndescription: Nested skill\n---\n\nHi.")
+
+    async def fake_get_nested(self, url, **kwargs):
+        if "api.github.com" in url:
+            return rtree_found
+        if "HEAD/skills/my-skill/SKILL.md" in url:
+            return r_ok
+        return r404
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get_nested)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    res = asyncio.run(install_skill_from_github(cfg, "https://github.com/owner/repo"))
+    assert res["name"] == "my-skill"
+    assert res["scope"] == "personal"
+

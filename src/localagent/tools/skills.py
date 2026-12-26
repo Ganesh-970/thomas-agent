@@ -299,6 +299,43 @@ def normalize_github_skill_url(url_or_repo: str) -> tuple[str, str]:
     raise ValueError(f"Unrecognized GitHub skill URL or repo: {url_or_repo}")
 
 
+def _parse_owner_repo(url_or_repo: str) -> tuple[str, str] | None:
+    s = url_or_repo.strip()
+    if "github.com/" in s:
+        parsed = urlparse(s)
+        parts = [p for p in parsed.path.strip("/").split("/") if p]
+        if len(parts) >= 2:
+            return parts[0], parts[1].removesuffix(".git")
+    m = re.match(r"^([\w.-]+)/([\w.-]+)$", s)
+    if m:
+        return m.group(1), m.group(2)
+    return None
+
+
+async def _find_skill_md_in_repo(client: httpx.AsyncClient, owner: str, repo: str) -> tuple[str, str] | None:
+    """Use the GitHub API to locate a SKILL.md anywhere inside a repository."""
+    try:
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/HEAD?recursive=1"
+        r = await client.get(api_url, headers={"Accept": "application/vnd.github+json"})
+        if r.status_code != 200:
+            return None
+        tree = r.json().get("tree", [])
+        candidates = [
+            str(item.get("path", ""))
+            for item in tree
+            if item.get("type") == "blob" and Path(str(item.get("path", ""))).name.upper() == "SKILL.MD"
+        ]
+        if not candidates:
+            return None
+        # Prefer shortest path (closest to repo root)
+        chosen = sorted(candidates, key=lambda p: (p.count("/"), len(p)))[0]
+        raw = f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{chosen}"
+        inferred = Path(chosen).parent.name or repo
+        return raw, inferred
+    except Exception:
+        return None
+
+
 async def install_skill_from_github(
     cfg: LocalAgentConfig,
     url_or_repo: str,
@@ -308,14 +345,44 @@ async def install_skill_from_github(
     """Explicitly fetch a SKILL.md from GitHub and store it locally (personal by default)."""
     raw_url, inferred_name = normalize_github_skill_url(url_or_repo)
     skill_name = _slugify(name or inferred_name)
+    content: str | None = None
+    resolved_url = raw_url
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         resp = await client.get(raw_url)
         if resp.status_code == 404 and "/main/" in raw_url:
-            resp = await client.get(raw_url.replace("/main/", "/master/", 1))
-        if resp.status_code != 200:
+            alt_url = raw_url.replace("/main/", "/master/", 1)
+            alt_resp = await client.get(alt_url)
+            if alt_resp.status_code == 200:
+                resp = alt_resp
+                resolved_url = alt_url
+
+        if resp.status_code == 200:
+            content = resp.text
+        elif resp.status_code == 404:
+            # Fallback: search the GitHub repo tree for any SKILL.md file
+            parsed = _parse_owner_repo(url_or_repo)
+            if parsed:
+                found = await _find_skill_md_in_repo(client, parsed[0], parsed[1])
+                if found:
+                    found_url, found_name = found
+                    r2 = await client.get(found_url)
+                    if r2.status_code == 200:
+                        content = r2.text
+                        resolved_url = found_url
+                        if not name:
+                            skill_name = _slugify(found_name)
+
+        if content is None:
+            parsed = _parse_owner_repo(url_or_repo)
+            if parsed and resp.status_code == 404:
+                owner, repo = parsed
+                raise FileNotFoundError(
+                    f"Repository '{owner}/{repo}' does not contain a SKILL.md file (HTTP 404). "
+                    "Provide a direct URL to a SKILL.md file, import a local folder/ZIP, "
+                    "or create one with: /skill create <name> <description>"
+                )
             raise RuntimeError(f"Could not fetch skill from {raw_url} (HTTP {resp.status_code})")
-        content = resp.text
 
     dest_dir = _target_root(cfg, scope) / skill_name
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -327,7 +394,7 @@ async def install_skill_from_github(
         "description": meta.get("description", ""),
         "scope": "system" if scope.lower() == "system" else "personal",
         "path": str(dest_file),
-        "source_url": raw_url,
+        "source_url": resolved_url,
         "bytes": len(content.encode("utf-8")),
     }
 
@@ -352,7 +419,7 @@ async def tool_load_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
 
 
 async def tool_install_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    url = str(args["url_or_repo"])
+    url = str(args["url_or_repo"]).strip()
     name = args.get("name")
     decision = await ctx.permissions.request_approval(
         tool_name="install_skill_from_github",
@@ -362,9 +429,19 @@ async def tool_install_skill(ctx: ToolContext, args: dict[str, Any]) -> dict[str
     )
     if not decision.approved:
         return {"approved": False, "reason": decision.reason}
-    res = await install_skill_from_github(ctx.cfg, url, name=name, scope="personal")
-    res["approved"] = True
-    return res
+    try:
+        res = await install_skill_from_github(ctx.cfg, url, name=name, scope="personal")
+        res["approved"] = True
+        res["ok"] = True
+        return res
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        return {
+            "ok": False,
+            "approved": True,
+            "retryable": False,
+            "error": str(exc),
+            "hint": "Do NOT retry this same URL. Tell the user the exact error and suggest a direct SKILL.md URL, local folder/ZIP import, or creating a skill with /skill create.",
+        }
 
 
 def register_all(reg: ToolRegistry) -> None:

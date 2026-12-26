@@ -29,12 +29,13 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/pdf", '/pdf "<path>"', "Extract readable text from a local PDF file"),
     SlashCommand("/ppt", '/ppt <title> [--theme dark|light|ocean] [--out "<path>"]', "Create an animated 16:9 PowerPoint (.pptx) deck"),
     SlashCommand("/xlsx", '/xlsx "<path>"', "Read sheets & cells from a local Excel (.xlsx) workbook"),
-    SlashCommand("/skills", "/skills", "List locally installed SKILL.md skills"),
-    SlashCommand("/skill", "/skill <use name | install github_url>", "Activate a skill or import one from GitHub"),
+    SlashCommand("/skills", "/skills", "List installed System & Personal SKILL.md skills"),
+    SlashCommand("/skill", "/skill <use|install|create|delete> ...", "Use, import (GitHub/local/ZIP), create, or delete skills"),
+    SlashCommand("/plugins", "/plugins [connect|disconnect id]", "Manage GitHub, Supabase, and Notion plugins"),
     SlashCommand("/tasks", "/tasks", "Show active multi-step task checklist"),
     SlashCommand("/memory", "/memory", "Show persistent local memory entries"),
     SlashCommand("/web", "/web <on|off>", "Toggle optional URL reading tool (OFF by default)"),
-    SlashCommand("/mcp", "/mcp [connect name]", "List configured MCP servers or connect & mount tools"),
+    SlashCommand("/mcp", "/mcp [list|add|add-http|connect|disconnect|remove]", "Manage STDIO & Streamable HTTP MCP servers"),
     SlashCommand("/hooks", "/hooks [add event cmd]", "List or add local lifecycle hooks (pre_tool, post_tool, etc.)"),
     SlashCommand("/subagent", "/subagent <research|docs|coder> <task>", "Run an isolated child subagent task"),
     SlashCommand("/lsp", "/lsp [diag path]", "List local LSP servers or run offline syntax diagnostics"),
@@ -213,34 +214,83 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
         return True
 
     if cmd == "/skills":
-        from localagent.tools.skills import list_installed_skills, skills_dir
+        from localagent.tools.skills import list_installed_skills, personal_skills_dir, system_skills_dir
 
         items = list_installed_skills(app.cfg)
         if not items:
             app.log_system(
-                f"No local skills installed yet in {skills_dir(app.cfg)}.\n"
-                "Import one from GitHub with: /skill install <github_url_or_owner/repo>"
+                f"No skills installed yet.\n"
+                f"  System dir:   {system_skills_dir(app.cfg)}\n"
+                f"  Personal dir: {personal_skills_dir()}\n"
+                "Import one with: /skill install <github_url_or_local_path>"
             )
             return True
-        lines = [f"Installed skills ({len(items)}) in {skills_dir(app.cfg)}:"]
+        lines = [
+            f"Installed skills ({len(items)}) — system: {system_skills_dir(app.cfg)} | personal: {personal_skills_dir()}:"
+        ]
         for s in items:
-            lines.append(f"  - {s['name']}: {s['description']}")
+            tag = "System" if s.get("scope") == "system" else "Personal"
+            lines.append(f"  - [{tag}] {s['name']}: {s['description']}")
         app.log_system("\n".join(lines))
         return True
 
     if cmd == "/skill":
-        from localagent.tools.skills import install_skill_from_github, list_installed_skills
+        from localagent.tools.skills import (
+            create_skill,
+            delete_skill,
+            install_skill_from_github,
+            install_skill_from_local,
+            list_installed_skills,
+        )
+
+        usage = (
+            "Usage:\n"
+            "  /skill use <name>                         Activate an installed skill\n"
+            "  /skill install <github_url|owner/repo>    Import SKILL.md from GitHub\n"
+            "  /skill install <local_folder_or_zip>      Import local folder, SKILL.md, or ZIP\n"
+            "  /skill create <name> <description>        Create a new personal skill\n"
+            "  /skill delete <name>                      Delete a personal skill\n"
+            "Example: /skill use deep-research"
+        )
+        if not arg or arg.lower().strip() == "list":
+            items = list_installed_skills(app.cfg)
+            if not items:
+                app.log_system(usage)
+                return True
+            lines = [f"Installed skills ({len(items)}):"]
+            for s in items:
+                tag = "System" if s.get("scope") == "system" else "Personal"
+                lines.append(f"  - [{tag}] {s['name']}: {s['description']}")
+            lines.append("\n" + usage)
+            app.log_system("\n".join(lines))
+            return True
+
+        # Guard against users copying the literal placeholder string
+        if "<name>" in arg or "<github_url" in arg or " OR " in arg:
+            app.log_system(usage)
+            return True
 
         sub_parts = arg.split(None, 1)
         if len(sub_parts) < 2:
-            app.log_system("Usage: /skill use <name>  OR  /skill install <github_url_or_owner/repo>")
+            app.log_system(usage)
             return True
         action, target = sub_parts[0].lower(), sub_parts[1].strip().strip('"').strip("'")
         if action == "install":
+            p = Path(target).expanduser()
+            if p.exists():
+                app.log_system(f"Importing local skill from: {p} ...")
+                try:
+                    res = install_skill_from_local(app.cfg, str(p), scope="personal")
+                    app.log_system(f"Installed personal skill '{res['name']}' -> {res['path']} ({res['bytes']} bytes)")
+                except Exception as exc:
+                    app.log_error(str(exc))
+                return True
             app.log_system(f"Fetching SKILL.md from GitHub: {target} ...")
             try:
-                res = await install_skill_from_github(app.cfg, target)
-                app.log_system(f"Installed skill '{res['name']}' -> {res['path']} ({res['bytes']} bytes)")
+                res = await install_skill_from_github(app.cfg, target, scope="personal")
+                app.log_system(
+                    f"Installed personal skill '{res['name']}' -> {res['path']} ({res['bytes']} bytes)"
+                )
             except Exception as exc:
                 app.log_error(str(exc))
             return True
@@ -254,7 +304,58 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
             app.runtime.history.append({"role": "system", "content": msg})
             app.log_system(f"Loaded skill '{found['name']}' into active session context.")
             return True
-        app.log_system("Unknown /skill action. Use: /skill use <name>  or  /skill install <url>")
+        if action == "create":
+            cp = target.split(None, 1)
+            sname = cp[0]
+            sdesc = cp[1] if len(cp) > 1 else "Custom personal skill"
+            res = create_skill(
+                app.cfg,
+                name=sname,
+                description=sdesc,
+                instructions=f"# {sname}\n\n{sdesc}\n\n1. Understand the user's goal.\n2. Execute step-by-step and verify results.\n",
+                scope="personal",
+            )
+            app.log_system(f"Created personal skill '{res['name']}' -> {res['path']}")
+            return True
+        if action in {"delete", "rm", "remove"}:
+            try:
+                ok = delete_skill(app.cfg, target, scope="personal")
+                app.log_system(f"Deleted personal skill '{target}'." if ok else f"Personal skill '{target}' not found.")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        app.log_system("Unknown /skill action.\n" + usage)
+        return True
+
+    if cmd == "/plugins":
+        from localagent.plugins import connect_plugin, disconnect_plugin, list_plugins
+        from localagent.tools.mcp_client import get_mcp_manager
+
+        if arg.startswith("connect "):
+            pid = arg.split(None, 1)[1].strip()
+            try:
+                res = connect_plugin(app.cfg, pid, register_mcp=True)
+                get_mcp_manager().sync_from_config(app.cfg.mcp_servers)
+                app.log_system(f"Connected plugin '{res['id']}' (MCP preset: {res['mcp_name']}).")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        if arg.startswith("disconnect "):
+            pid = arg.split(None, 1)[1].strip()
+            try:
+                res = disconnect_plugin(app.cfg, pid)
+                if res.get("mcp_name"):
+                    await get_mcp_manager().disconnect(res["mcp_name"])
+                app.log_system(f"Disconnected plugin '{res['id']}'.")
+            except Exception as exc:
+                app.log_error(str(exc))
+            return True
+        items = list_plugins(app.cfg)
+        lines = ["Plugins (use `/plugins connect <id>` or `/plugins disconnect <id>`):"]
+        for p in items:
+            state = "CONNECTED" if p["enabled"] else "available"
+            lines.append(f"  - [{p['category']}] {p['id']} ({state}): {p['description']}")
+        app.log_system("\n".join(lines))
         return True
 
     if cmd == "/tasks":
@@ -291,12 +392,13 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
         return True
 
     if cmd == "/mcp":
+        import shlex
+
+        from localagent.config import MCPServerConfig
         from localagent.tools.mcp_client import get_mcp_manager
 
         mgr = get_mcp_manager()
-        for s_name, s_cfg in app.cfg.mcp_servers.items():
-            if s_name not in mgr.clients:
-                mgr.register_server(s_name, s_cfg.command, s_cfg.args, s_cfg.env)
+        mgr.sync_from_config(app.cfg.mcp_servers)
         if arg.startswith("connect "):
             target = arg.split(" ", 1)[1].strip()
             try:
@@ -305,13 +407,61 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
             except Exception as exc:
                 app.log_error(str(exc))
             return True
+        if arg.startswith("disconnect "):
+            target = arg.split(" ", 1)[1].strip()
+            ok = await mgr.disconnect(target)
+            app.log_system(f"Disconnected MCP '{target}'." if ok else f"MCP '{target}' not found.")
+            return True
+        if arg.startswith("add-http "):
+            parts_m = arg[9:].strip().split(None, 1)
+            if len(parts_m) < 2:
+                app.log_system("Usage: /mcp add-http <name> <url>")
+                return True
+            sname, url = parts_m[0], parts_m[1].strip()
+            sc = MCPServerConfig(transport="http", url=url)
+            app.cfg.mcp_servers[sname] = sc
+            app.cfg.save()
+            mgr.register_server(name=sname, transport="http", url=url)
+            app.log_system(f"Saved Streamable HTTP MCP '{sname}' -> {url}")
+            return True
+        if arg.startswith("add "):
+            try:
+                tokens = shlex.split(arg[4:].strip())
+            except ValueError as exc:
+                app.log_error(f"Invalid arguments: {exc}")
+                return True
+            if len(tokens) < 2:
+                app.log_system("Usage: /mcp add <name> <command> [args...]")
+                return True
+            sname, command, args_m = tokens[0], tokens[1], tokens[2:]
+            sc = MCPServerConfig(transport="stdio", command=command, args=args_m)
+            app.cfg.mcp_servers[sname] = sc
+            app.cfg.save()
+            mgr.register_server(name=sname, transport="stdio", command=command, args=args_m)
+            app.log_system(f"Saved STDIO MCP '{sname}' -> {command} {' '.join(args_m)}")
+            return True
+        if arg.startswith("remove ") or arg.startswith("delete "):
+            target = arg.split(None, 1)[1].strip()
+            await mgr.unregister_server(target, app.runtime.registry)
+            if target in app.cfg.mcp_servers:
+                del app.cfg.mcp_servers[target]
+                app.cfg.save()
+            app.log_system(f"Removed MCP server '{target}'.")
+            return True
         st = mgr.status()
         if not st:
-            app.log_system("No MCP servers configured. Add [mcp_servers.<name>] entries in config/localagent.toml.")
+            app.log_system(
+                "No MCP servers configured.\n"
+                "  /mcp add <name> <command> [args...]   Add a STDIO MCP server\n"
+                "  /mcp add-http <name> <url>            Add a Streamable HTTP MCP server\n"
+                "  Or manage visually in `localagent web` -> Plugins · Skills · MCPs"
+            )
             return True
         lines = ["MCP servers:"]
         for s in st:
-            lines.append(f"  - {s['name']}: connected={s['connected']} tools={s['tools']}")
+            t_label = "HTTP" if s.get("transport") == "http" else "STDIO"
+            err = f" | err={s['last_error']}" if s.get("last_error") else ""
+            lines.append(f"  - [{t_label}] {s['name']}: connected={s['connected']} tools={s['tools']}{err}")
         app.log_system("\n".join(lines))
         return True
 

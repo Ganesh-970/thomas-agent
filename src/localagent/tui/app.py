@@ -80,8 +80,13 @@ class LocalAgentTUI(App[None]):
         self.query_one("#prompt_input", Input).focus()
 
     def _on_anim_tick(self) -> None:
-        self.query_one("#mascot_header", MascotHeader).advance_frame()
-        self.query_one("#activity_bar", ActivityBar).advance()
+        from textual.css.query import NoMatches
+
+        try:
+            self.query_one("#mascot_header", MascotHeader).advance_frame()
+            self.query_one("#activity_bar", ActivityBar).advance()
+        except NoMatches:
+            return
 
     def pet_mascot(self) -> None:
         header = self.query_one("#mascot_header", MascotHeader)
