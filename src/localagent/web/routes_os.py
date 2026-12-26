@@ -106,6 +106,8 @@ class SettingsUpdateBody(BaseModel):
     auto_approve: bool | None = None
     ctx_size: int | None = None
     gpu_layers: int | None = None
+    provider_preset: str | None = None  # llama-swap | ollama | lmstudio
+    base_url: str | None = None
 
 
 def build_router(state: Any) -> APIRouter:
@@ -390,6 +392,28 @@ def build_router(state: Any) -> APIRouter:
             "cwd": str(state.runtime.cwd),
         }
 
+    # ---------------- Local LLM Provider Presets (llama-swap / Ollama / LM Studio) ----------------
+    @r.get("/providers")
+    async def list_providers() -> dict[str, Any]:
+        import httpx
+
+        presets = [
+            {"id": "llama-swap", "name": "llama-swap (default)", "base_url": "http://127.0.0.1:8090/v1", "health_url": "http://127.0.0.1:8090/health"},
+            {"id": "ollama", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "health_url": "http://127.0.0.1:11434/api/tags"},
+            {"id": "lmstudio", "name": "LM Studio", "base_url": "http://127.0.0.1:1234/v1", "health_url": "http://127.0.0.1:1234/v1/models"},
+        ]
+        results = []
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            for p in presets:
+                online = False
+                try:
+                    resp = await client.get(p["health_url"])
+                    online = resp.status_code < 500
+                except Exception:
+                    online = False
+                results.append({**p, "online": online, "active": state.cfg.server.base_url.rstrip("/") == p["base_url"].rstrip("/")})
+        return {"active_base_url": state.cfg.server.base_url, "providers": results}
+
     # ---------------- Settings ----------------
     @r.get("/settings")
     async def get_settings() -> dict[str, Any]:
@@ -399,6 +423,7 @@ def build_router(state: Any) -> APIRouter:
                 "host": state.cfg.server.host,
                 "swap_port": state.cfg.server.swap_port,
                 "web_port": state.cfg.server.web_port,
+                "base_url": state.cfg.server.base_url,
                 "ctx_size": state.cfg.server.ctx_size,
                 "gpu_layers": state.cfg.server.gpu_layers,
             },
@@ -408,6 +433,11 @@ def build_router(state: Any) -> APIRouter:
 
     @r.post("/settings")
     async def update_settings(body: SettingsUpdateBody) -> dict[str, Any]:
+        preset_urls = {
+            "llama-swap": "http://127.0.0.1:8090/v1",
+            "ollama": "http://127.0.0.1:11434/v1",
+            "lmstudio": "http://127.0.0.1:1234/v1",
+        }
         if body.app_name:
             state.cfg.app.name = body.app_name.strip()
         if body.default_mode in {"normal", "plan"}:
@@ -420,6 +450,13 @@ def build_router(state: Any) -> APIRouter:
             state.cfg.server.ctx_size = int(body.ctx_size)
         if body.gpu_layers is not None and body.gpu_layers >= 0:
             state.cfg.server.gpu_layers = int(body.gpu_layers)
+        if body.provider_preset and body.provider_preset in preset_urls:
+            state.cfg.server.base_url = preset_urls[body.provider_preset]
+        elif body.base_url:
+            bu = body.base_url.strip()
+            if not bu.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+                raise HTTPException(status_code=400, detail="Only loopback URLs (127.0.0.1 / localhost / ::1) are allowed.")
+            state.cfg.server.base_url = bu
         state.cfg.save()
         return await get_settings()
 

@@ -575,14 +575,27 @@ export function TerminalPanel() {
 export function SettingsPanel() {
   const [settings, setSettings] = useState<any>(null);
   const [hw, setHw] = useState<any>(null);
+  const [providers, setProviders] = useState<any[]>([]);
   const [note, setNote] = useState('');
 
-  useEffect(() => {
+  const loadAll = () => {
     Promise.all([
       apiGet<any>('/api/os/settings').then(setSettings),
       apiGet<any>('/api/os/hardware/report').then(setHw),
+      apiGet<any>('/api/os/providers').then((r) => setProviders(r.providers || [])),
     ]).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAll();
   }, []);
+
+  const switchProvider = async (preset: string) => {
+    const res = await apiPost<any>('/api/os/settings', { provider_preset: preset });
+    setSettings(res);
+    setNote(`Switched local LLM backend to ${preset} (${res.server.base_url})`);
+    loadAll();
+  };
 
   const save = async () => {
     const res = await apiPost<any>('/api/os/settings', {
@@ -601,6 +614,24 @@ export function SettingsPanel() {
       <div className="ext-section">
         <h2 className="ext-title">Settings & Hardware Optimizer</h2>
         {note && <div className="ext-banner ok"><span>{note}</span></div>}
+
+        {providers.length > 0 && (
+          <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>
+            <strong>Local LLM Provider (Loopback Only)</strong>
+            <div className="row" style={{ marginTop: 8 }}>
+              {providers.map((p) => (
+                <button
+                  key={p.id}
+                  className={`btn small ${p.active ? 'primary' : ''}`}
+                  onClick={() => switchProvider(p.id)}
+                >
+                  <span className={`ext-dot ${p.online ? 'on' : 'off'}`} style={{ marginRight: 6 }} />
+                  {p.name} {p.active ? '(Active)' : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {hw && (
           <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>

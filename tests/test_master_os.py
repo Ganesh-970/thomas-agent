@@ -223,3 +223,16 @@ def test_terminal_blocks_destructive_and_settings_persist(tmp_path: Path, monkey
         assert rs.status_code == 200
         assert rs.json()["app"]["name"] == "Thomas Agent OS"
         assert rs.json()["server"]["ctx_size"] == 8192
+
+        # Local LLM provider presets (llama-swap / Ollama / LM Studio) + loopback guard
+        pr = c.get("/api/os/providers")
+        assert pr.status_code == 200
+        assert {p["id"] for p in pr.json()["providers"]} == {"llama-swap", "ollama", "lmstudio"}
+
+        ro = c.post("/api/os/settings", json={"provider_preset": "ollama"})
+        assert ro.status_code == 200
+        assert ro.json()["server"]["base_url"] == "http://127.0.0.1:11434/v1"
+
+        rb = c.post("/api/os/settings", json={"base_url": "https://api.openai.com/v1"})
+        assert rb.status_code == 400
+

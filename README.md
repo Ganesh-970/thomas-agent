@@ -4,7 +4,35 @@
 
 # Thomas Agent
 
-**A fully local, subscription-free, open-weight AI coding, document, and photo-editing assistant — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, and zero telemetry.**
+[![CI](https://github.com/Ganesh-970/thomas-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Ganesh-970/thomas-agent/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+[![Release](https://img.shields.io/badge/Release-v0.2.0-orange.svg)](https://github.com/Ganesh-970/thomas-agent/releases)
+[![Local-First](https://img.shields.io/badge/Inference-100%25%20Local-ff5555.svg)](#)
+
+**A fully local, subscription-free, open-weight AI coding, document, and photo-editing OS — running 100% on your own GPU/CPU with zero cloud APIs, zero API keys, and zero telemetry.**
+
+Works seamlessly with **`llama-swap` (`llama.cpp`)**, **Ollama**, and **LM Studio** (loopback-only — switch with one click in **Settings**).
+
+### Quick Start (1 Command)
+
+```powershell
+# Windows
+git clone https://github.com/Ganesh-970/thomas-agent.git; cd thomas-agent
+.\install.ps1 -Launch
+```
+
+```bash
+# macOS / Linux
+git clone https://github.com/Ganesh-970/thomas-agent.git && cd thomas-agent
+chmod +x install.sh && ./install.sh --launch
+```
+
+*(Add `-WithModel` / `--with-model` to also download `Qwen2.5-Coder-3B-Instruct Q4_K_M`, or point directly to your existing **Ollama** `:11434` / **LM Studio** `:1234` in **Settings**.)*
+
+**7 Built-in Starter Skills:** `deep-research`, `skill-creator`, `pr-reviewer`, `csv-analyst`, `pdf-summarizer`, `fastapi-builder`, `security-reviewer`.
+
+*(See [Launch Checklist](docs/LAUNCH_CHECKLIST.md) for the demo GIF storyboard, GitHub topics, and launch post template.)*
 
 Built as a Claude Code–style terminal TUI **and** local Web/Desktop UI with an animated coral-red mascot, live `/` command autocomplete, real filesystem/shell/git tool power, hot-swappable local LLMs, and local GPU photo editing.
 

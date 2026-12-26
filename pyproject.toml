@@ -80,6 +80,8 @@ dev = [
 ]
 
 [project.scripts]
+thomas-agent = "localagent.__main__:main"
+thomas-agent-web = "localagent.__main__:main_web"
 localagent = "localagent.__main__:main"
 localagent-web = "localagent.__main__:main_web"
 localagent-bench = "localagent.__main__:main_bench"
