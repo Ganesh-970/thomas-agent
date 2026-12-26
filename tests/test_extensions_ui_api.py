@@ -292,7 +292,7 @@ def test_runtime_blocks_retry_loop_and_hallucinated_install(tmp_path: Path) -> N
     async def emit(ev):
         events.append(ev)
 
-    out = asyncio.run(rt.run_turn("install skill from github https://github.com/Ganesh-970/clipvault", emit))
+    out = asyncio.run(rt.run_turn("please install the clipvault skill now", emit))
     # Identical retryable=False call must only hit handler ONCE
     assert calls["n"] == 1
     # Final output AND history must reflect real failure, NOT fake success or media instructions
@@ -334,5 +334,67 @@ def test_non_media_hallucination_guard_uses_app_name_not_media_hint(tmp_path: Pa
     assert "Real saved images" not in out["text"]
     assert "/skills" in out["text"]
     assert "ACTION NOT EXECUTED" in rt.history[-1]["content"]
+
+
+def test_deterministic_github_install_never_lies_when_no_skill_md(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from unittest.mock import MagicMock
+
+    import httpx
+
+    from localagent.runtime.loop import AgentRuntime
+    from localagent.tools.registry import ToolRegistry
+
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    cfg.app.name = "Thomas Agent"
+    cfg.app.data_dir = str(tmp_path / "data")
+    rt = AgentRuntime(cfg=cfg, cwd=tmp_path, registry=ToolRegistry())
+
+    async def fake_get(self, url, **kwargs):
+        if "/git/trees/" in url:
+            r = MagicMock(status_code=200)
+            r.json.return_value = {"tree": [{"path": "README.md", "type": "blob"}]}
+            return r
+        r = MagicMock(status_code=200)
+        r.json.return_value = {
+            "full_name": "cjpais/Handy",
+            "description": "Free open-source offline speech-to-text app",
+            "language": "Rust",
+            "clone_url": "https://github.com/cjpais/Handy.git",
+        }
+        return r
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    out = asyncio.run(rt.run_turn("https://github.com/cjpais/Handy can u install this?", emit))
+    assert "NOT installed" in out["text"]
+    assert "cjpais/Handy" in out["text"]
+    assert "/clone https://github.com/cjpais/Handy" in out["text"]
+    assert "NOT installed" in rt.history[-1]["content"]
+
+
+def test_expanded_plugins_catalog_and_test_endpoint(tmp_path: Path, monkeypatch) -> None:
+    with _make_client(tmp_path, monkeypatch) as client:
+        plugins = client.get("/api/plugins").json()["plugins"]
+        ids = {p["id"] for p in plugins}
+        assert {"github", "supabase", "filesystem", "git", "docker", "sqlite", "postgres", "notion", "linear", "slack", "memory", "playwright", "fetch", "brave-search"} <= ids
+
+        # Built-in zero-token plugin connects & passes live test immediately
+        rc = client.post("/api/plugins/sqlite/connect", json={})
+        assert rc.status_code == 200
+        rt = client.post("/api/plugins/sqlite/test")
+        assert rt.status_code == 200
+        assert rt.json()["ok"] is True
+
+        # Streamable HTTP plugin (Linear) registers HTTP MCP server
+        rl = client.post("/api/plugins/linear/connect", json={"env": {"LINEAR_API_KEY": "lin_test"}})
+        assert rl.status_code == 200
+        mcps = client.get("/api/mcps").json()["servers"]
+        assert any(m["name"] == "linear" and m["transport"] == "http" for m in mcps)
+
 
 

@@ -46,14 +46,18 @@ _OFFICE_FOCUSED_TOOLS: frozenset[str] = frozenset(
 
 _FAKE_ACTION_CLAIM_RE = (
     r"(\[insert\s+[^\]]*link[^\]]*\]|"
-    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved|installed)\b|"
-    r"\bwas\s+(downloaded|saved|edited|created|copied|moved|installed)\b|"
-    r"\binstalled\s+successfully\b|"
-    r"\bsuccessfully\s+(downloaded|saved|edited|created|installed)\b|"
-    r"\bhave\s+(downloaded|saved|edited|created|installed|completed\s+the\s+image)\b|"
+    r"\b(?:yes,?\s+)?i\s+(?:just\s+|have\s+|already\s+)?(?:downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
+    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
+    r"\bwas\s+(downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
+    r"\b(?:installed|cloned)\s+successfully\b|"
+    r"\bsuccessfully\s+(downloaded|saved|edited|created|installed|cloned)\b|"
+    r"\bhave\s+(downloaded|saved|edited|created|installed|cloned|completed\s+the\s+image)\b|"
+    r"\bit(?:'s|\s+is)\s+(?:now\s+)?(installed|cloned|saved|downloaded)\b|"
     r"\b(is\s+located\s+at|can\s+be\s+found\s+at|should\s+now\s+be\s+visible|saved\s+to\s+the\s+specified\s+path|"
     r"downloaded\s+to\s+the\s+(specified\s+path|`?downloads`?))\b)"
 )
+_GITHUB_URL_RE = re.compile(r"(https?://github\.com/[\w.-]+/[\w.-]+(?:/[^\s]*)?)", re.IGNORECASE)
+_INSTALL_INTENT_RE = re.compile(r"\b(install|add|import|clone|download|setup|get)\b", re.IGNORECASE)
 _MEDIA_CONTEXT_RE = re.compile(
     r"\b(image|images|photo|photos|pic|pics|picture|pictures|edit|inpaint|generate|draw|media)\b",
     re.IGNORECASE,
@@ -356,6 +360,86 @@ class AgentRuntime:
                     await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
                     await emit(AgentEvent("done", self.last_metrics))
                     return {"ok": False, "error": "media_backend_unavailable", "text": msg, **self.last_metrics}
+
+        # Deterministic GitHub install/clone handler: never let a 3B model fake an install!
+        gh_match = _GITHUB_URL_RE.search(user_text)
+        if gh_match and _INSTALL_INTENT_RE.search(user_text):
+            from localagent.tools.skills import inspect_github_repo_for_skill
+
+            gh_url = gh_match.group(1).rstrip(").,;!?\"'")
+            ctx = self._make_tool_ctx(emit)
+            wants_clone_only = bool(re.search(r"\bclone\b", user_text, re.IGNORECASE)) and "skill" not in user_text.lower()
+            is_direct_md = gh_url.lower().endswith(".md")
+
+            if wants_clone_only:
+                res = await self.registry.execute_one(ctx, "clone_github_repo", {"url_or_repo": gh_url})
+                if res.get("ok") and isinstance(res.get("result"), dict) and res["result"].get("path"):
+                    dest = res["result"]["path"]
+                    exists = Path(dest).is_dir()
+                    msg = (
+                        f"Cloned `{res['result'].get('repo', gh_url)}` (verified on disk: {exists}).\nPath: `{dest}`"
+                    )
+                else:
+                    msg = f"Could not clone `{gh_url}`.\nReason: {res.get('error', 'unknown error')}\nNothing was installed."
+            elif is_direct_md:
+                res = await self.registry.execute_one(ctx, "install_skill_from_github", {"url_or_repo": gh_url})
+                r_inner = res.get("result") if isinstance(res.get("result"), dict) else {}
+                if res.get("ok") and r_inner.get("path") and Path(r_inner["path"]).is_file():
+                    msg = (
+                        f"Installed personal skill `{r_inner.get('name')}` (verified on disk).\n"
+                        f"Path: `{r_inner['path']}` ({r_inner.get('bytes', 0)} bytes)"
+                    )
+                else:
+                    msg = f"Could not install skill from `{gh_url}`.\nReason: {res.get('error', 'unknown error')}\nNothing was installed."
+            else:
+                info = await inspect_github_repo_for_skill(gh_url)
+                if not info.get("exists"):
+                    msg = (
+                        f"Could not access GitHub repository `{gh_url}` (HTTP {info.get('status', 'error')}).\n"
+                        "Nothing was installed on disk."
+                    )
+                elif info.get("has_skill"):
+                    res = await self.registry.execute_one(ctx, "install_skill_from_github", {"url_or_repo": gh_url})
+                    r_inner = res.get("result") if isinstance(res.get("result"), dict) else {}
+                    if res.get("ok") and r_inner.get("path") and Path(r_inner["path"]).is_file():
+                        msg = (
+                            f"Installed personal skill `{r_inner.get('name')}` (verified on disk).\n"
+                            f"Path: `{r_inner['path']}` ({r_inner.get('bytes', 0)} bytes)"
+                        )
+                    else:
+                        msg = (
+                            f"Could not install skill from `{gh_url}`.\n"
+                            f"Reason: {res.get('error', 'unknown error')}\nNothing was installed."
+                        )
+                else:
+                    full = info.get("full_name", gh_url)
+                    desc = info.get("description") or "no description"
+                    lang = info.get("language") or "unknown"
+                    msg = (
+                        f"Checked `{full}` on GitHub — **NOT installed** (no `SKILL.md` found).\n"
+                        f"This looks like a full repository/app ({lang}): {desc}\n\n"
+                        f"Options:\n"
+                        f"  • Clone the full repo to disk:  `/clone {gh_url}`\n"
+                        f"  • Create a personal skill for it: `/skill create {info.get('repo', 'my-skill')} {desc[:80]}`\n"
+                        f"  • Or pass a direct URL ending in `SKILL.md`."
+                    )
+
+            self.history.append({"role": "assistant", "content": msg})
+            if self.session_id:
+                await self.store.append_message(self.session_id, "assistant", msg)
+            await emit(AgentEvent("token", {"text": msg}))
+            total_ms = round((time.perf_counter() - turn_t0) * 1000.0, 1)
+            self.last_metrics = {
+                "model": chosen_model,
+                "task_kind": "github_install",
+                "ttft_ms": total_ms,
+                "tokens_per_sec": 0.0,
+                "total_ms": total_ms,
+                "tool_calls": 1,
+            }
+            await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
+            await emit(AgentEvent("done", self.last_metrics))
+            return {"ok": True, "text": msg, **self.last_metrics}
 
         ctx = self._make_tool_ctx(emit)
         proj_summary = None if route.qa_short_circuit else await self._ensure_project_summary(ctx)

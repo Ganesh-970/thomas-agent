@@ -31,6 +31,7 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/xlsx", '/xlsx "<path>"', "Read sheets & cells from a local Excel (.xlsx) workbook"),
     SlashCommand("/skills", "/skills", "List installed System & Personal SKILL.md skills"),
     SlashCommand("/skill", "/skill <use|install|create|delete> ...", "Use, import (GitHub/local/ZIP), create, or delete skills"),
+    SlashCommand("/clone", "/clone <github_url> [dest_dir]", "Clone a full GitHub repository to a verified local folder"),
     SlashCommand("/plugins", "/plugins [connect|disconnect id]", "Manage GitHub, Supabase, and Notion plugins"),
     SlashCommand("/tasks", "/tasks", "Show active multi-step task checklist"),
     SlashCommand("/memory", "/memory", "Show persistent local memory entries"),
@@ -325,6 +326,24 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
                 app.log_error(str(exc))
             return True
         app.log_system("Unknown /skill action.\n" + usage)
+        return True
+
+    if cmd == "/clone":
+        from localagent.tools.skills import clone_github_repo
+
+        if not arg:
+            app.log_system("Usage: /clone <github_url_or_owner/repo> [dest_dir]")
+            return True
+        cparts = arg.split(None, 1)
+        url_t = cparts[0].strip().strip('"').strip("'")
+        dest_t = cparts[1].strip().strip('"').strip("'") if len(cparts) > 1 else None
+        ctx = app.runtime._make_tool_ctx(app._emit_event)
+        app.log_system(f"Cloning {url_t} ...")
+        res = await clone_github_repo(ctx, url_t, dest_t)
+        if res.get("ok"):
+            app.log_system(f"Cloned `{res['repo']}` (verified on disk) -> {res['path']}")
+        else:
+            app.log_error(str(res.get("error") or res.get("reason") or "Clone failed."))
         return True
 
     if cmd == "/plugins":

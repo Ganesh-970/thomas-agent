@@ -399,6 +399,85 @@ async def install_skill_from_github(
     }
 
 
+async def inspect_github_repo_for_skill(url_or_repo: str) -> dict[str, Any]:
+    """Check whether a GitHub repo exists and contains a SKILL.md without lying."""
+    parsed = _parse_owner_repo(url_or_repo)
+    if not parsed:
+        return {"exists": False, "has_skill": False, "error": f"Unrecognized GitHub URL: {url_or_repo}"}
+    owner, repo = parsed
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        info_resp = await client.get(
+            f"https://api.github.com/repos/{owner}/{repo}",
+            headers={"Accept": "application/vnd.github+json"},
+        )
+        if info_resp.status_code != 200:
+            return {
+                "exists": False,
+                "owner": owner,
+                "repo": repo,
+                "has_skill": False,
+                "status": info_resp.status_code,
+            }
+        info = info_resp.json()
+        found = await _find_skill_md_in_repo(client, owner, repo)
+        return {
+            "exists": True,
+            "owner": owner,
+            "repo": repo,
+            "full_name": info.get("full_name", f"{owner}/{repo}"),
+            "description": info.get("description") or "",
+            "language": info.get("language") or "",
+            "clone_url": info.get("clone_url") or f"https://github.com/{owner}/{repo}.git",
+            "default_branch": info.get("default_branch") or "main",
+            "has_skill": found is not None,
+            "skill_url": found[0] if found else None,
+            "skill_name": found[1] if found else None,
+        }
+
+
+async def clone_github_repo(ctx: ToolContext, url_or_repo: str, dest_dir: str | None = None) -> dict[str, Any]:
+    """Explicitly git-clone a GitHub repository into a real folder on disk with approval."""
+    parsed = _parse_owner_repo(url_or_repo)
+    if not parsed:
+        return {"ok": False, "retryable": False, "error": f"Invalid GitHub URL or owner/repo: {url_or_repo}"}
+    owner, repo = parsed
+    clone_url = f"https://github.com/{owner}/{repo}.git"
+    target = Path(dest_dir).expanduser().resolve() if dest_dir else (ctx.cwd / repo).resolve()
+    if target.exists() and any(target.iterdir()):
+        return {
+            "ok": False,
+            "retryable": False,
+            "error": f"Destination folder already exists and is not empty: {target}",
+        }
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return {"ok": False, "retryable": False, "error": "`git` is not installed or not on PATH."}
+    decision = await ctx.permissions.request_approval(
+        tool_name="clone_github_repo",
+        summary=f"Clone GitHub repository {owner}/{repo} to {target}",
+        preview=f"git clone --depth 1 {clone_url} \"{target}\"",
+        preview_kind="command",
+    )
+    if not decision.approved:
+        return {"approved": False, "reason": decision.reason}
+    proc = await asyncio.create_subprocess_exec(
+        git_bin, "clone", "--depth", "1", clone_url, str(target),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+    if proc.returncode != 0:
+        msg = (err or out).decode("utf-8", errors="replace").strip()
+        return {"ok": False, "retryable": False, "error": f"git clone failed: {msg}"}
+    if not target.is_dir():
+        return {"ok": False, "retryable": False, "error": f"Clone finished but folder missing: {target}"}
+    return {"ok": True, "approved": True, "repo": f"{owner}/{repo}", "path": str(target)}
+
+
+async def tool_clone_github_repo(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    return await clone_github_repo(ctx, str(args["url_or_repo"]), args.get("dest_dir"))
+
+
 async def tool_list_skills(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return {
         "skills": list_installed_skills(ctx.cfg),
@@ -482,6 +561,23 @@ def register_all(reg: ToolRegistry) -> None:
                 "required": ["url_or_repo"],
             },
             handler=tool_install_skill,
+            read_only=False,
+            parallel_safe=False,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            name="clone_github_repo",
+            description="Clone a full GitHub repository to disk when it is an app/repo rather than a SKILL.md.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "url_or_repo": {"type": "string"},
+                    "dest_dir": {"type": "string"},
+                },
+                "required": ["url_or_repo"],
+            },
+            handler=tool_clone_github_repo,
             read_only=False,
             parallel_safe=False,
         )

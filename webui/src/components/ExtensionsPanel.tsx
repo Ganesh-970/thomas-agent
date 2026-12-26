@@ -15,9 +15,16 @@ interface PluginItem {
   category: string;
   description: string;
   icon: string;
+  kind: 'builtin' | 'mcp_stdio' | 'mcp_http';
   enabled: boolean;
   mcp_name: string;
   mcp_configured: boolean;
+  required_cli: string;
+  builtin_tools: string[];
+  cli_available: boolean;
+  missing_env: string[];
+  ready: boolean;
+  readiness_note: string;
   env_fields: { key: string; label: string; placeholder: string }[];
   env_keys_set: string[];
   note: string;
@@ -83,11 +90,18 @@ function PluginIcon({ icon }: { icon: string }) {
       </svg>
     );
   }
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <circle cx="12" cy="12" r="9" />
-    </svg>
-  );
+  const glyphs: Record<string, string> = {
+    folder: '📁',
+    git: '⎇',
+    docker: '🐳',
+    database: '🗄',
+    linear: '◈',
+    slack: '#',
+    memory: '🧠',
+    browser: '🌐',
+    globe: '🌍',
+  };
+  return <span style={{ fontSize: 17, lineHeight: 1 }}>{glyphs[icon] || '🔌'}</span>;
 }
 
 function WrenchIcon() {
@@ -203,14 +217,30 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
   const handleConnectPlugin = async () => {
     if (!configuringPlugin) return;
     try {
-      await apiPost(`/api/plugins/${configuringPlugin.id}/connect`, {
+      const res = await apiPost<any>(`/api/plugins/${configuringPlugin.id}/connect`, {
         env: pluginEnvDraft,
         register_mcp: true,
       });
       await Promise.all([loadPlugins(), loadMcps()]);
-      showMsg('ok', `Connected ${configuringPlugin.name} plugin.`);
+      if (res.mcp_error) {
+        showMsg('err', `${configuringPlugin.name} saved, but MCP start failed: ${res.mcp_error}`);
+      } else if (res.mounted_tools?.length) {
+        showMsg('ok', `Connected ${configuringPlugin.name} (${res.mounted_tools.length} live MCP tools).`);
+      } else {
+        showMsg('ok', `Connected ${configuringPlugin.name} plugin.`);
+      }
       setConfiguringPlugin(null);
       setPluginEnvDraft({});
+    } catch (e) {
+      showMsg('err', extractError(e));
+    }
+  };
+
+  const handleTestPlugin = async (p: PluginItem) => {
+    try {
+      const res = await apiPost<any>(`/api/plugins/${p.id}/test`, {});
+      showMsg(res.ok ? 'ok' : 'err', `${p.name}: ${res.message}`);
+      await loadMcps();
     } catch (e) {
       showMsg('err', extractError(e));
     }
@@ -429,18 +459,27 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
                       <div className="ext-card-title-row">
                         <span className="ext-card-title">{p.name}</span>
                         {p.enabled && <span className="ext-badge ok">Connected</span>}
+                        {!p.enabled && p.kind === 'builtin' && <span className="ext-badge system">Built-in</span>}
+                        {!p.enabled && !p.ready && p.readiness_note && (
+                          <span className="ext-badge">{p.missing_env.length ? 'Needs key' : 'Needs CLI'}</span>
+                        )}
                       </div>
                       <div className="ext-card-desc">{p.description}</div>
                     </div>
-                    <div className="ext-card-actions">
+                    <div className="ext-card-actions row">
                       {p.enabled ? (
-                        <button
-                          className="btn small"
-                          onClick={() => handleDisconnectPlugin(p)}
-                          title="Disconnect plugin"
-                        >
-                          Remove
-                        </button>
+                        <>
+                          <button className="btn small" onClick={() => handleTestPlugin(p)} title="Verify connection">
+                            Test
+                          </button>
+                          <button
+                            className="btn small"
+                            onClick={() => handleDisconnectPlugin(p)}
+                            title="Disconnect plugin"
+                          >
+                            Remove
+                          </button>
+                        </>
                       ) : (
                         <button
                           className="ext-plus-btn"

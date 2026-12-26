@@ -107,10 +107,24 @@ def build_router(state: Any) -> APIRouter:
         if p is None:
             raise HTTPException(status_code=404, detail=f"Unknown plugin: {plugin_id}")
         res = connect_plugin(state.cfg, plugin_id, env=body.env, register_mcp=body.register_mcp)
-        if body.register_mcp and p.mcp_name in state.cfg.mcp_servers:
-            sc = state.cfg.mcp_servers[p.mcp_name]
-            get_mcp_manager().register_server(
-                name=p.mcp_name,
+
+        # Activate built-in runtime toggles immediately for seamless UX
+        if p.id == "fetch":
+            from localagent.tools.agent_utils import set_web_enabled
+
+            set_web_enabled(True)
+        elif p.id == "playwright":
+            from localagent.tools.browser import set_browser_enabled
+
+            set_browser_enabled(True, headless=True)
+
+        mcp_error = ""
+        mounted_tools: list[str] = []
+        if res.get("mcp_name") and res["mcp_name"] in state.cfg.mcp_servers:
+            sc = state.cfg.mcp_servers[res["mcp_name"]]
+            mgr = get_mcp_manager()
+            mgr.register_server(
+                name=res["mcp_name"],
                 command=sc.command,
                 args=sc.args,
                 env=sc.env,
@@ -120,7 +134,52 @@ def build_router(state: Any) -> APIRouter:
                 url=sc.url,
                 headers=sc.headers,
             )
-        return {"ok": True, **res, "plugins": list_plugins(state.cfg)}
+            # If no required token is missing and CLI is present, try connecting right away!
+            if res.get("ready"):
+                try:
+                    mounted_tools = await mgr.connect_and_mount(res["mcp_name"], state.runtime.registry)
+                except Exception as exc:
+                    mcp_error = str(exc)
+
+        return {
+            "ok": True,
+            **res,
+            "mounted_tools": mounted_tools,
+            "mcp_error": mcp_error,
+            "plugins": list_plugins(state.cfg),
+        }
+
+    @r.post("/api/plugins/{plugin_id}/test")
+    async def api_test_plugin(plugin_id: str) -> dict[str, Any]:
+        p = get_plugin_def(plugin_id)
+        if p is None:
+            raise HTTPException(status_code=404, detail=f"Unknown plugin: {plugin_id}")
+        item = next((x for x in list_plugins(state.cfg) if x["id"] == p.id), None)
+        if p.kind == "builtin":
+            ok = bool(item and item.get("ready"))
+            return {
+                "ok": ok,
+                "plugin": p.id,
+                "message": (
+                    f"Built-in tools ready: {', '.join(p.builtin_tools)}"
+                    if ok
+                    else (item.get("readiness_note") if item else "Not ready")
+                ),
+            }
+        mgr = get_mcp_manager()
+        mgr.sync_from_config(state.cfg.mcp_servers)
+        if p.mcp_name and p.mcp_name in mgr.clients:
+            try:
+                mounted = await mgr.connect_and_mount(p.mcp_name, state.runtime.registry)
+                return {
+                    "ok": True,
+                    "plugin": p.id,
+                    "mounted_tools": mounted,
+                    "message": f"Connected MCP '{p.mcp_name}' ({len(mounted)} tool(s)).",
+                }
+            except Exception as exc:
+                return {"ok": False, "plugin": p.id, "message": str(exc)}
+        return {"ok": False, "plugin": p.id, "message": f"Plugin '{p.name}' is not connected yet."}
 
     @r.post("/api/plugins/{plugin_id}/disconnect")
     async def api_disconnect_plugin(plugin_id: str) -> dict[str, Any]:
@@ -128,6 +187,14 @@ def build_router(state: Any) -> APIRouter:
             res = disconnect_plugin(state.cfg, plugin_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if plugin_id == "fetch":
+            from localagent.tools.agent_utils import set_web_enabled
+
+            set_web_enabled(False)
+        elif plugin_id == "playwright":
+            from localagent.tools.browser import set_browser_enabled
+
+            set_browser_enabled(False)
         if res.get("mcp_name"):
             await get_mcp_manager().disconnect(res["mcp_name"])
         return {"ok": True, **res, "plugins": list_plugins(state.cfg)}
