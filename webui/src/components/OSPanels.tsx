@@ -152,13 +152,14 @@ export function PRReviewerPanel() {
     load().catch(() => {});
   }, []);
 
-  const analyze = async () => {
+  const analyze = async (prNumber?: number, prTitle?: string) => {
     setNote('');
     try {
       const res = await apiPost<any>('/api/os/reviewer/analyze', {
         repo: meta.remote_url || 'local',
-        title,
-        diff_text: diffText,
+        title: prTitle || title,
+        diff_text: prNumber ? '' : diffText,
+        pr_number: prNumber ?? null,
       });
       setActive(res.review);
       await load();
@@ -204,9 +205,25 @@ export function PRReviewerPanel() {
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Review title" />
           <textarea rows={4} value={diffText} onChange={(e) => setDiffText(e.target.value)} placeholder="Paste a unified git diff (or leave empty to analyze local `git diff HEAD`)." />
           <div className="row">
-            <button className="btn white-primary" onClick={analyze}>Run Code Review</button>
+            <button className="btn white-primary" onClick={() => analyze()}>Run Code Review</button>
           </div>
         </div>
+
+        {(meta.prs || []).length > 0 && (
+          <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>
+            <strong>Open GitHub Pull Requests</strong>
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {meta.prs.map((pr: any) => (
+                <div key={pr.number} className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
+                  <span><strong>#{pr.number}</strong> {pr.title} <span className="ext-muted-path">({pr.headRefName})</span></span>
+                  <button className="btn small primary" onClick={() => analyze(pr.number, `PR #${pr.number}: ${pr.title}`)}>
+                    Review PR #{pr.number}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {(meta.reviews || []).length > 0 && (
           <div className="ext-grid">
@@ -264,6 +281,7 @@ export function KnowledgeBrainPanel() {
   const [docs, setDocs] = useState<any[]>([]);
   const [query, setQuery] = useState('');
   const [searchRes, setSearchRes] = useState<any>(null);
+  const [askRes, setAskRes] = useState<any>(null);
   const [newCol, setNewCol] = useState('');
   const [note, setNote] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -296,8 +314,15 @@ export function KnowledgeBrainPanel() {
   };
 
   const search = async () => {
+    setAskRes(null);
     const res = await apiPost<any>('/api/os/brain/search', { query, collection_id: colId });
     setSearchRes(res);
+  };
+
+  const ask = async () => {
+    setSearchRes(null);
+    const res = await apiPost<any>('/api/os/brain/ask', { query, collection_id: colId });
+    setAskRes(res);
   };
 
   const createCollection = async () => {
@@ -331,7 +356,14 @@ export function KnowledgeBrainPanel() {
         <div className="row">
           <input style={{ flex: 1 }} placeholder="Ask your documents (e.g. Summarize my research papers)..." value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className="btn primary" onClick={search}>Search</button>
+          <button className="btn white-primary" onClick={ask}>Ask (Cited)</button>
         </div>
+
+        {askRes && (
+          <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>
+            <pre className="ext-pre">{askRes.answer}</pre>
+          </div>
+        )}
 
         {searchRes && (
           <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>
@@ -375,6 +407,7 @@ export function MultiAgentPanel() {
   const [runs, setRuns] = useState<any[]>([]);
   const [active, setActive] = useState<any>(null);
   const [goal, setGoal] = useState('');
+  const [liveMode, setLiveMode] = useState(false);
 
   const load = async () => {
     const res = await apiGet<any>('/api/os/multiagent/agents');
@@ -390,7 +423,7 @@ export function MultiAgentPanel() {
     if (!goal.trim()) return;
     const c = await apiPost<any>('/api/os/multiagent/runs', { goal });
     setActive(c.run);
-    const e = await apiPost<any>(`/api/os/multiagent/runs/${c.run.id}/execute`, {});
+    const e = await apiPost<any>(`/api/os/multiagent/runs/${c.run.id}/execute`, { live: liveMode });
     setActive(e.run);
     setGoal('');
     await load();
@@ -415,6 +448,10 @@ export function MultiAgentPanel() {
         </div>
         <div className="row">
           <input style={{ flex: 1 }} placeholder="Describe a coordinated multi-agent goal..." value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <label className="ext-label row" style={{ gap: 4 }}>
+            <input type="checkbox" checked={liveMode} onChange={(e) => setLiveMode(e.target.checked)} />
+            Live LLM
+          </label>
           <button className="btn white-primary" onClick={createAndRun}>Run Agent Graph</button>
         </div>
         {runs.length > 0 && (
@@ -438,6 +475,14 @@ export function MultiAgentPanel() {
                   {t.result_text && <div className="ext-muted-path">{t.result_text}</div>}
                 </div>
               ))}
+              {(active.messages || []).length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <div className="ext-label">Inter-Agent Messages ({active.messages.length})</div>
+                  <pre className="ext-pre" style={{ maxHeight: 140 }}>
+                    {active.messages.slice(-12).map((m: any) => `[${m.from_agent} → ${m.to_agent}] ${m.kind}: ${JSON.stringify(m.payload)}`).join('\n')}
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -575,6 +620,7 @@ export function TerminalPanel() {
 export function SettingsPanel() {
   const [settings, setSettings] = useState<any>(null);
   const [hw, setHw] = useState<any>(null);
+  const [compat, setCompat] = useState<any[]>([]);
   const [providers, setProviders] = useState<any[]>([]);
   const [note, setNote] = useState('');
 
@@ -582,6 +628,7 @@ export function SettingsPanel() {
     Promise.all([
       apiGet<any>('/api/os/settings').then(setSettings),
       apiGet<any>('/api/os/hardware/report').then(setHw),
+      apiGet<any>('/api/os/hardware/compatibility').then((r) => setCompat(r.models || [])),
       apiGet<any>('/api/os/providers').then((r) => setProviders(r.providers || [])),
     ]).catch(() => {});
   };
@@ -648,6 +695,20 @@ export function SettingsPanel() {
               Recommended Tuning: <code>{JSON.stringify(hw.tuning)}</code>
             </div>
             <div className="ext-muted-path" style={{ marginTop: 6 }}>{hw.note}</div>
+          </div>
+        )}
+
+        {compat.length > 0 && (
+          <div className="ext-card-detail" style={{ borderRadius: 12, borderTop: '1px solid #2b2b2b' }}>
+            <strong>Model Compatibility Matrix</strong>
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {compat.map((m: any) => (
+                <div key={m.id} className="row" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+                  <span><strong>{m.id}</strong> <span className="ext-muted-path">({m.estimated_gb} GB · ngl={m.recommended_ngl})</span></span>
+                  <span className={`ext-badge ${m.compatibility.startsWith('FIT') ? 'ok' : ''}`}>{m.compatibility}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

@@ -138,6 +138,9 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
 
   // Skills state
   const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [featuredSkills, setFeaturedSkills] = useState<any[]>([]);
+  const [skillCategories, setSkillCategories] = useState<string[]>([]);
+  const [skillCategory, setSkillCategory] = useState<string>('all');
   const [skillSearch, setSkillSearch] = useState('');
   const [skillScope, setSkillScope] = useState<'all' | 'system' | 'personal'>('all');
   const [expandedSkill, setExpandedSkill] = useState<string | null>(null);
@@ -186,8 +189,13 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
   };
 
   const loadSkills = async () => {
-    const res = await apiGet<{ skills: SkillItem[] }>('/api/skills?scope=all');
+    const [res, disc] = await Promise.all([
+      apiGet<{ skills: SkillItem[] }>('/api/os/marketplace/skills'),
+      apiGet<{ featured: any[]; categories: string[] }>('/api/os/marketplace/discover').catch(() => ({ featured: [], categories: [] })),
+    ]);
     setSkills(res.skills || []);
+    setFeaturedSkills(disc.featured || []);
+    setSkillCategories(disc.categories || []);
   };
 
   const loadMcps = async () => {
@@ -215,12 +223,13 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
 
   const filteredSkills = useMemo(() => {
     const q = skillSearch.trim().toLowerCase();
-    return skills.filter((s) => {
+    return skills.filter((s: any) => {
       if (skillScope !== 'all' && s.scope !== skillScope) return false;
+      if (skillCategory !== 'all' && (s.category || '').toLowerCase() !== skillCategory.toLowerCase()) return false;
       if (!q) return true;
       return s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q);
     });
-  }, [skills, skillSearch, skillScope]);
+  }, [skills, skillSearch, skillScope, skillCategory]);
 
   const filteredMcps = useMemo(() => {
     const q = mcpSearch.trim().toLowerCase();
@@ -622,7 +631,7 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
             </div>
           </div>
 
-          <div className="ext-filter-pills">
+          <div className="ext-filter-pills" style={{ flexWrap: 'wrap' }}>
             {(['all', 'system', 'personal'] as const).map((sc) => (
               <button
                 key={sc}
@@ -632,6 +641,14 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
                 {sc === 'all' ? 'All' : sc === 'system' ? 'System' : 'Personal'}
               </button>
             ))}
+            {skillCategories.length > 0 && (
+              <select value={skillCategory} onChange={(e) => setSkillCategory(e.target.value)} style={{ marginLeft: 8 }}>
+                <option value="all">All Categories ({featuredSkills.length} featured)</option>
+                {skillCategories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="ext-grid">
