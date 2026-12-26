@@ -2,6 +2,12 @@
   <img src="assets/localagent-banner.jpg" alt="Thomas Agent — Local AI Coding & Photo Editing Assistant" width="100%" />
 </p>
 
+<p align="center">
+  <img src="assets/demo.gif" alt="Thomas Agent v0.2.0 Animated Feature Preview (20s)" width="100%" />
+  <br />
+  <sub><em>20-second animated feature preview — Chat honesty guards · Autonomous Project Builder · PR Reviewer · Local RAG Knowledge Brain · 19 Plugins &amp; 7 Skills</em></sub>
+</p>
+
 # Thomas Agent
 
 [![CI](https://github.com/Ganesh-970/thomas-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Ganesh-970/thomas-agent/actions)
