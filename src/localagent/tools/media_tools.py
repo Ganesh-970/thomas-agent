@@ -110,14 +110,14 @@ def register_all(reg: ToolRegistry) -> None:
     reg.register(
         ToolSpec(
             name="edit_image",
-            description="Instruction-based edit or multi-image composition (1-4 images, Kontext/OmniGen2).",
+            description="Instruction-based edit or multi-image composition. Omit `model` to auto-use the installed local edit model (instruct-pix2pix on 4GB GPUs).",
             parameters={
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string"},
                     "images": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 4},
-                    "model": {"type": "string"},
-                    "guidance_scale": {"type": "number", "default": 1.5},
+                    "model": {"type": "string", "description": "Optional. Leave blank to automatically use the installed local edit model."},
+                    "guidance_scale": {"type": "number", "description": "Optional. ~7.5 for instruct-pix2pix, ~1.5 for omnigen2."},
                     "steps": {"type": "integer"},
                     "seed": {"type": "integer"},
                     "output_path": {"type": "string", "description": "Optional destination file or folder path (e.g. Downloads/edited_1.png)."},

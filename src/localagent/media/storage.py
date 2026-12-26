@@ -71,18 +71,29 @@ def list_gallery(media_dir: Path, limit: int = 60) -> list[dict[str, Any]]:
 
 def validate_input_image(path: str | Path) -> Path:
     raw = str(path).strip().strip('"').strip("'")
+    # Repair pasted Windows paths missing leading drive letter (e.g. ":\Users\...")
+    if raw.startswith(":\\") or raw.startswith(":/"):
+        raw = "C" + raw
     p = Path(raw).expanduser()
     if not p.is_file():
         # If user omitted extension (e.g. "my_photo"), try common image extensions
-        if p.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-            for ext in (".jpg", ".jpeg", ".png", ".webp"):
+        if p.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+            for ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
                 cand = Path(str(p) + ext)
                 if cand.is_file():
                     return cand.resolve()
+        # Glob fallback in same directory (handles slight spacing/extension omission)
+        if p.parent.is_dir():
+            matches = [
+                m for m in p.parent.glob(f"{p.name}*")
+                if m.is_file() and m.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+            ]
+            if len(matches) == 1:
+                return matches[0].resolve()
         raise FileNotFoundError(f"Input image not found: {path}")
     resolved = p.resolve()
-    if resolved.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise ValueError(f"Unsupported image format '{resolved.suffix}'. Use PNG, JPG, or WebP.")
+    if resolved.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+        raise ValueError(f"Unsupported image format '{resolved.suffix}'. Use PNG, JPG, WebP, or BMP.")
     return resolved
 
 

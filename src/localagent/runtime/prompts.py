@@ -16,8 +16,10 @@ def build_system_prompt(
 ) -> str:
     """Keep the system prompt compact while adapting tone/depth to the active task profile."""
     grounding = (
-        "CRITICAL FACTUAL RULE: Never claim you read, wrote, edited, saved, downloaded, or generated "
-        "a file or image unless a tool actually ran and returned ok=true with a real path in this turn. "
+        "CRITICAL FACTUAL RULE: Never claim you read, wrote, edited, saved, downloaded, installed, connected, or generated "
+        "a file, skill, plugin, or image unless a tool actually ran and returned ok=true with a real path in this turn. "
+        "Never invent slash commands (only use real commands like /edit, /skills, /skill, /clone, /connect, /plugins, /mcp, /media). "
+        "When calling edit_image, omit `model` so the installed local edit model is used automatically. "
         "Never output placeholders like '[Insert image link here]'. If a tool or model is missing, say so plainly."
     )
     if qa_mode:

@@ -236,24 +236,48 @@ class MediaOrchestrator:
         default_model = (
             self.cfg.media.default_compose_model if task == "compose" else self.cfg.media.default_edit_model
         )
-        model_id = model or default_model
+        model_id = (model or default_model).strip()
         model_path = self.registry.find_local_weights(model_id)
+        fallback_note = ""
         if model_path is None:
+            # Auto-fallback to configured default or any installed edit/compose model (prevents LLM hallucinated model names)
+            candidates = [default_model, "instruct-pix2pix"] + [
+                m["id"]
+                for m in self.registry.list_installed()
+                if m.get("installed") and m.get("task") in {"edit", "compose"}
+            ]
+            for cand in candidates:
+                cp = self.registry.find_local_weights(cand)
+                if cp is not None:
+                    fallback_note = f"Requested '{model_id}' not installed; used installed local model '{cand}' instead."
+                    model_id = cand
+                    model_path = cp
+                    break
+        if model_path is None:
+            installed_ids = [m["id"] for m in self.registry.list_installed() if m.get("installed")]
             raise FileNotFoundError(
-                f"Local weights for '{model_id}' not found in {self.cfg.models_path}."
+                f"Local weights for '{model_id}' not found in {self.cfg.models_path}. "
+                f"Installed media models: {', '.join(installed_ids) or 'none'}."
             )
         if not self.diffusers.available():
             raise RuntimeError("Install edit extras with: uv pip install -e '.[media,edit]'")
 
         preset = self.registry.resolve_preset(model_id, quality=quality)
-        eff_guidance = float(
-            guidance_scale
-            if guidance_scale is not None
-            else (self.cfg.media.omnigen2_guidance if model_id == "omnigen2" else preset["guidance_scale"])
-        )
-        spec = self.registry.get_spec(model_id) or {}
-        img_guidance = float(spec.get("image_guidance_scale", 1.5))
-        n_steps = int(steps or preset["steps"])
+        if model_id == "instruct-pix2pix":
+            # InstructPix2Pix produces near-zero edits with low guidance (e.g. 1.5); default cleanly to 7.5
+            raw_g = float(guidance_scale) if guidance_scale is not None else 7.5
+            eff_guidance = 7.5 if raw_g < 3.0 else raw_g
+            img_guidance = 1.5
+            n_steps = int(min(max(steps or preset["steps"] or 16, 8), 30))
+        else:
+            eff_guidance = float(
+                guidance_scale
+                if guidance_scale is not None
+                else (self.cfg.media.omnigen2_guidance if model_id == "omnigen2" else preset["guidance_scale"])
+            )
+            spec = self.registry.get_spec(model_id) or {}
+            img_guidance = float(spec.get("image_guidance_scale", 1.5))
+            n_steps = int(steps or preset["steps"])
 
         async def _job(hw: HardwareInfo, mem_opts: dict[str, bool]) -> dict[str, Any]:
             return await self.diffusers.edit_images(
@@ -278,6 +302,8 @@ class MediaOrchestrator:
         )
         res["swap_performed"] = swap_report["evicted_llm"]
         res["swap_report"] = swap_report
+        if fallback_note:
+            res["note"] = fallback_note
         # Optionally copy verified output to a user-specified file or folder (e.g. Downloads)
         if output_path and res.get("paths"):
             from pathlib import Path

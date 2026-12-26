@@ -28,7 +28,7 @@ _IMAGE_FOLLOWUP_RE = re.compile(
     r"did\s+(?:you|u)\s+complete|download\s+the\s+edited)\b",
     re.IGNORECASE,
 )
-_WIN_OR_UNIX_PATH_RE = re.compile(r"([a-zA-Z]:(?:\\|/)?|\b(?:downloads|documents|desktop|pictures|onedrive)\b|/(?:home|Users|tmp|var)/[^\s]+)", re.IGNORECASE)
+_WIN_OR_UNIX_PATH_RE = re.compile(r"([a-zA-Z]?:(?:\\|/)?|\b(?:downloads|documents|desktop|pictures|onedrive)\b|/(?:home|Users|tmp|var)/[^\s]+)", re.IGNORECASE)
 _COMPLEX_CODE_RE = re.compile(
     r"\b(refactor|architect|redesign|migrate|multi-file|across the codebase|entire repo|"
     r"root cause|deep dive|implement .* system|build a full|debug|investigate|optimize|"
