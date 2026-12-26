@@ -95,7 +95,17 @@ class ComputerUseService:
                 result_text = str(res.get("error", "Capture failed"))
             else:
                 shot_path = res["path"]
-                result_text = f"Captured {res['width']}x{res['height']} screenshot"
+                # Verify captured frame visually using existing visual_debug analyzer
+                try:
+                    from localagent.tools.visual_debug import analyze_image
+
+                    meta = analyze_image(Path(shot_path))
+                    result_text = (
+                        f"Captured {res['width']}x{res['height']} "
+                        f"(brightness={meta.get('mean_brightness')}, blank={meta.get('is_blank')})"
+                    )
+                except Exception:
+                    result_text = f"Captured {res['width']}x{res['height']} screenshot"
         elif action_type == "launch_app":
             app_name = str(params.get("app", "")).strip()
             exe = shutil.which(app_name)

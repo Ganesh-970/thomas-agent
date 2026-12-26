@@ -116,6 +116,37 @@ def recommend_models_for_hardware(hw: HardwareInfo) -> dict[str, Any]:
     }
 
 
+def compute_model_compatibility(hw: HardwareInfo, catalog_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Score each catalog model as FIT / TIGHT / TOO_LARGE against real detected GPU/RAM memory."""
+    eff = hw.effective_gpu_memory_gb
+    is_cpu = hw.backend == "cpu"
+    out: list[dict[str, Any]] = []
+    for m in catalog_models:
+        est_gb = float(m.get("vram_gb") or m.get("size_gb") or 2.5)
+        if is_cpu:
+            if hw.ram_available_gb >= est_gb * 1.6:
+                status = "FIT_CPU"
+            elif hw.ram_total_gb >= est_gb * 1.4:
+                status = "TIGHT_CPU"
+            else:
+                status = "TOO_LARGE"
+        else:
+            if eff >= est_gb + 1.5:
+                status = "FIT"
+            elif eff + 0.5 >= est_gb:
+                status = "TIGHT"
+            else:
+                status = "TOO_LARGE"
+        out.append({
+            "id": m.get("id") or m.get("alias") or m.get("name", "unknown"),
+            "name": m.get("name") or m.get("repo", ""),
+            "estimated_gb": round(est_gb, 1),
+            "compatibility": status,
+            "recommended_ngl": hw.recommended_gpu_layers(est_gb),
+        })
+    return out
+
+
 def get_full_hardware_report(disk_path: str = ".", hw: HardwareInfo | None = None) -> dict[str, Any]:
     info = hw or probe_hardware()
     disk_total, disk_free = _probe_disk_gb(disk_path)

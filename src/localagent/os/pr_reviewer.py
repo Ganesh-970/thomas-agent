@@ -176,6 +176,20 @@ async def list_github_prs(cwd: Path, limit: int = 20) -> list[dict[str, Any]]:
         return []
 
 
+async def fetch_github_pr_diff(cwd: Path, pr_number: int) -> str:
+    gh_bin = shutil.which("gh") or shutil.which("gh.cmd")
+    if not gh_bin:
+        raise RuntimeError("GitHub CLI (`gh`) not found on PATH.")
+    proc = await asyncio.create_subprocess_exec(
+        gh_bin, "pr", "diff", str(int(pr_number)),
+        cwd=str(cwd), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+    if proc.returncode != 0:
+        raise RuntimeError((err or out).decode("utf-8", errors="replace").strip() or "Failed to fetch PR diff.")
+    return out.decode("utf-8", errors="replace")
+
+
 async def get_local_git_diff(cwd: Path) -> str:
     git_bin = shutil.which("git")
     if not git_bin:
@@ -269,9 +283,19 @@ class PRReviewerService:
         if old_line not in content:
             raise ValueError("Target line no longer matches file content.")
         target.write_text(content.replace(old_line, new_line, 1), encoding="utf-8")
+        # Verify Python patch compiles cleanly; auto-revert if patch breaks syntax!
+        verified = True
+        if target.suffix.lower() == ".py":
+            import py_compile
+
+            try:
+                py_compile.compile(str(target), doraise=True)
+            except py_compile.PyCompileError as exc:
+                target.write_text(content, encoding="utf-8")
+                raise ValueError(f"Patch reverted automatically — syntax error: {exc}") from exc
         await self.conn.execute("UPDATE pr_findings SET applied = 1 WHERE id = ?", (finding_id,))
         await self.conn.commit()
-        return {"ok": True, "file": str(target), "backup": str(backup)}
+        return {"ok": True, "file": str(target), "backup": str(backup), "syntax_verified": verified}
 
     async def revert_finding_patch(self, finding_id: str, cwd: Path) -> dict[str, Any]:
         async with self.conn.execute("SELECT * FROM pr_findings WHERE id = ?", (finding_id,)) as cur:

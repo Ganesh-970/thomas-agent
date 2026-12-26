@@ -10,13 +10,14 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from localagent.os.computer_use import ComputerUseService
-from localagent.os.hardware_optimizer import get_full_hardware_report
+from localagent.os.hardware_optimizer import compute_model_compatibility, get_full_hardware_report
 from localagent.os.knowledge_brain import KnowledgeBrainService
 from localagent.os.marketplace import SkillsMarketplaceService, validate_skill_package
 from localagent.os.multi_agent import SPECIALIST_AGENTS, MultiAgentCoordinator
 from localagent.os.pr_reviewer import (
     PRReviewerService,
     detect_github_remote,
+    fetch_github_pr_diff,
     get_local_git_diff,
     list_github_prs,
 )
@@ -59,6 +60,10 @@ class KBSearchBody(BaseModel):
 class MARunBody(BaseModel):
     goal: str
     token_budget: int = 64000
+
+
+class MAExecuteBody(BaseModel):
+    live: bool = False
 
 
 class CUCreateBody(BaseModel):
@@ -166,13 +171,18 @@ def build_router(state: Any) -> APIRouter:
     @r.post("/reviewer/analyze")
     async def reviewer_analyze(body: ReviewDiffBody) -> dict[str, Any]:
         diff_text = body.diff_text.strip()
+        if not diff_text and body.pr_number:
+            try:
+                diff_text = await fetch_github_pr_diff(state.runtime.cwd, body.pr_number)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not diff_text:
             diff_text = await get_local_git_diff(state.runtime.cwd)
         if not diff_text:
             raise HTTPException(status_code=400, detail="No diff provided and local working tree is clean.")
         rev = await _reviewer().review_diff(
             repo=body.repo or "local",
-            title=body.title or "Local Diff Review",
+            title=body.title or (f"PR #{body.pr_number}" if body.pr_number else "Local Diff Review"),
             diff_text=diff_text,
             pr_number=body.pr_number,
         )
@@ -243,10 +253,41 @@ def build_router(state: Any) -> APIRouter:
     async def brain_search(body: KBSearchBody) -> dict[str, Any]:
         return await _brain().search(body.query, collection_id=body.collection_id, top_k=body.top_k)
 
+    @r.post("/brain/ask")
+    async def brain_ask(body: KBSearchBody) -> dict[str, Any]:
+        found = await _brain().search(body.query, collection_id=body.collection_id, top_k=min(body.top_k, 6))
+        if not found.get("found"):
+            return {
+                "found": False,
+                "answer": found.get("answer_note") or "Could not find relevant information in your Knowledge Brain.",
+                "citations": [],
+            }
+        citations = [
+            {"citation": r["citation"], "score": r["score"], "snippet": r["snippet"][:260]}
+            for r in found["results"]
+        ]
+        # Grounded local summary from retrieved passages (zero hallucination)
+        lines = [f"Found {len(citations)} relevant passage(s) for \"{body.query}\":"]
+        for i, c in enumerate(citations, start=1):
+            lines.append(f"{i}. **{c['citation']}** — {c['snippet'].replace(chr(10), ' ')[:220]}")
+        return {"found": True, "answer": "\n".join(lines), "citations": citations}
+
     # ---------------- Phase 4: Hardware & Model Optimizer ----------------
     @r.get("/hardware/report")
     async def hardware_report() -> dict[str, Any]:
         return await asyncio.to_thread(get_full_hardware_report, str(state.cfg.models_path))
+
+    @r.get("/hardware/compatibility")
+    async def hardware_compatibility() -> dict[str, Any]:
+        from localagent.hardware import probe_hardware
+        from localagent.server.config_gen import load_catalog
+
+        hw = await asyncio.to_thread(probe_hardware)
+        catalog = load_catalog(state.cfg)
+        return {
+            "hardware": hw.to_dict(),
+            "models": compute_model_compatibility(hw, catalog.get("llm_models", [])),
+        }
 
     # ---------------- Phase 5: Multi-Agent Collaboration ----------------
     def _ma() -> MultiAgentCoordinator:
@@ -271,9 +312,25 @@ def build_router(state: Any) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @r.post("/multiagent/runs/{run_id}/execute")
-    async def ma_execute(run_id: str) -> dict[str, Any]:
+    async def ma_execute(run_id: str, body: MAExecuteBody | None = None) -> dict[str, Any]:
+        use_live = bool(body and body.live)
+        exec_fn = None
+        if use_live:
+            from localagent.runtime.subagents import run_subagent_task
+
+            role_map = {"developer": "coder", "security": "reviewer"}
+
+            async def _live_exec(task: dict[str, Any]) -> dict[str, Any]:
+                ctx = state.runtime._make_tool_ctx(state.emit_event)
+                return await run_subagent_task(
+                    ctx,
+                    role=role_map.get(task["agent_role"], task["agent_role"]),
+                    task=task["title"],
+                )
+
+            exec_fn = _live_exec
         try:
-            return {"ok": True, "run": await _ma().execute_run(run_id)}
+            return {"ok": True, "run": await _ma().execute_run(run_id, executor_fn=exec_fn)}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -323,6 +380,23 @@ def build_router(state: Any) -> APIRouter:
     @r.get("/marketplace/skills")
     async def mkt_list(q: str = "", category: str = "") -> dict[str, Any]:
         return await _mkt().list_marketplace(query=q, category=category)
+
+    @r.get("/marketplace/discover")
+    async def mkt_discover() -> dict[str, Any]:
+        """Return installed + discoverable skill catalog with version metadata and security scan status."""
+        data = await _mkt().list_marketplace()
+        installed_names = {s["slug"] for s in data["skills"]}
+        featured = [
+            {"slug": "pr-reviewer", "name": "PR Reviewer", "category": "Coding", "version": "1.0.0", "description": "Structured pull request bug, security & patch review."},
+            {"slug": "csv-analyst", "name": "CSV Analyst", "category": "Data Science", "version": "1.0.0", "description": "Statistical summaries, anomaly detection & reports."},
+            {"slug": "pdf-summarizer", "name": "PDF Summarizer", "category": "Research", "version": "1.0.0", "description": "Executive summaries with exact page citations."},
+            {"slug": "fastapi-builder", "name": "FastAPI Builder", "category": "Coding", "version": "1.0.0", "description": "Production FastAPI + SQLite + pytest scaffolding."},
+            {"slug": "security-reviewer", "name": "Security Reviewer", "category": "Security", "version": "1.0.0", "description": "Local secret, injection & path-traversal audit."},
+            {"slug": "deep-research", "name": "Deep Research", "category": "Research", "version": "1.0.0", "description": "Multi-step evidence synthesis with citations."},
+        ]
+        for f in featured:
+            f["installed"] = f["slug"] in installed_names
+        return {"categories": data["categories"], "featured": featured, "installed_count": len(data["skills"])}
 
     @r.post("/marketplace/validate")
     async def mkt_validate(body: MarketplaceInstallBody) -> dict[str, Any]:

@@ -236,3 +236,31 @@ def test_terminal_blocks_destructive_and_settings_persist(tmp_path: Path, monkey
         rb = c.post("/api/os/settings", json={"base_url": "https://api.openai.com/v1"})
         assert rb.status_code == 400
 
+
+def test_new_depth_endpoints_brain_ask_compatibility_discover(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as c:
+        # Knowledge Brain grounded /ask
+        c.post(
+            "/api/os/brain/upload",
+            files={"file": ("auth.py", b"def authenticate_user(token): return token == 'valid'\n", "text/x-python")},
+            data={"collection_id": "coding-projects"},
+        )
+        ask = c.post("/api/os/brain/ask", json={"query": "authenticate_user token", "collection_id": "coding-projects"})
+        assert ask.status_code == 200
+        assert ask.json()["found"] is True
+        assert "auth.py" in ask.json()["answer"]
+
+        miss = c.post("/api/os/brain/ask", json={"query": "nonexistentxyz999", "collection_id": "coding-projects"})
+        assert miss.json()["found"] is False
+
+        # Hardware compatibility matrix
+        hc = c.get("/api/os/hardware/compatibility")
+        assert hc.status_code == 200
+        assert isinstance(hc.json()["models"], list)
+
+        # Marketplace discovery index
+        disc = c.get("/api/os/marketplace/discover")
+        assert disc.status_code == 200
+        assert len(disc.json()["featured"]) >= 6
+
+

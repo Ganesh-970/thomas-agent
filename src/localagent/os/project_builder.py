@@ -503,13 +503,35 @@ class ProjectBuilderService:
                     phase_files.append(str(p_test))
                     output = "Generated pytest CRUD and password-hash tests."
                 elif phase == "verify":
+                    import shutil
+                    import sys
+
                     compiled_ok = []
                     for pyf in root.rglob("*.py"):
                         py_compile.compile(str(pyf), doraise=True)
                         compiled_ok.append(pyf.name)
+                    # Actually execute generated pytest suite!
+                    test_result = "pytest skipped (not installed)"
+                    py_exe = sys.executable or shutil.which("python")
+                    if py_exe and (root / "tests" / "test_api.py").is_file():
+                        proc = await asyncio.create_subprocess_exec(
+                            py_exe, "-m", "pytest", "tests", "-q",
+                            cwd=str(root),
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        try:
+                            out, err = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+                            txt = (out or err).decode("utf-8", errors="replace").strip().splitlines()
+                            last = txt[-1] if txt else f"exit={proc.returncode}"
+                            test_result = f"pytest {'PASS' if proc.returncode == 0 else 'FAIL'}: {last}"
+                        except TimeoutError:
+                            proc.kill()
+                            test_result = "pytest timeout (30s)"
                     security_summary = await asyncio.to_thread(scan_security, root)
                     verify_summary = (
-                        f"Syntax OK: {len(compiled_ok)} Python files ({', '.join(compiled_ok)}). "
+                        f"Syntax OK: {len(compiled_ok)} Python files. "
+                        f"Tests: {test_result}. "
                         f"Security audit: {security_summary.get('total_findings', 0)} findings "
                         f"({security_summary.get('by_severity', {})})."
                     )

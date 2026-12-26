@@ -59,6 +59,18 @@ All modules run inside the single unified FastAPI + React/Vite app (`localagent 
 - **Plugins, Skills Marketplace & MCPs** (`Marketplace` tab) — 19 plugins with real OAuth 2.0 + PKCE & `gh` web login (Google Drive, Calendar, Gmail, Canva, Figma, GitHub, Notion, Slack, Linear, Supabase, etc.), validated skills with SHA-256 & rollback, and STDIO / Streamable HTTP MCP servers.
 - **Integrated Terminal** (`Terminal` tab) — Local shell execution with destructive-command blocking.
 
+### Feature Status Matrix (Honest & Verified)
+
+| Feature | What Is Built & Tested Today | Optional / Next Step |
+|---|---|---|
+| **Project Builder** | Persistent SQLite planner, real FastAPI + SQLite + React/Vite scaffolding, `py_compile`, live `pytest` execution, `scan_security`, `BUILD_REPORT.md`, pause/resume/cancel | LLM-driven arbitrary stack generation |
+| **GitHub PR Reviewer** | Remote detection, `gh pr list`, live `gh pr diff <num>`, unified diff parser, security/bug/perf/duplication/test-gap rules, Severity & Confidence, syntax-verified patch apply & revert | Multi-hunk AST auto-patchers |
+| **Knowledge Brain** | Multi-collection local RAG (PDF/DOCX/PPTX/XLSX/CSV/MD/TXT/code), SHA-256 change/dup detection, hybrid TF-IDF + keyword search, `/brain/ask` grounded citations & "not found" honesty | Optional neural vector rerank when `embed`/`rerank` loaded |
+| **Hardware Optimizer** | CPU/RAM/disk/GPU/VRAM/utilization probe, tier-based tuning recommendations, `FIT`/`TIGHT`/`TOO_LARGE` catalog compatibility matrix, low-memory warnings, CPU fallback | Automated live-prompt benchmark sweep |
+| **Multi-Agent** | 6-agent dependency DAG (`Architect`, `Developer`, `Tester`, `Security`, `Reviewer`, `Research`), shared SQLite state, file ownership locks, structured messages, cancel & `live=true` `AgentRuntime` hook | Visual graph canvas editor |
+| **Computer Use** | Explicit screen-capture consent, approval gate for risky actions, `PIL.ImageGrab` capture + `visual_debug` frame analysis, `launch_app`, `open_url`, audit log | Optional `pyautogui` raw mouse/keyboard extra |
+| **Skills Marketplace** | 7 built-in skills, `discover` catalog, malicious-pattern rejection, SHA-256 hashing, versions, disable/enable, rollback snapshots, GitHub/local/ZIP import | Hosted public community index server |
+
 Documentation: [Master Upgrade Roadmap](docs/MASTER_UPGRADE_ROADMAP.md) · [Master Architecture](docs/MASTER_ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ---
