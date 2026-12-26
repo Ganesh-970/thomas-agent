@@ -488,6 +488,30 @@ def build_router(state: Any) -> APIRouter:
                 results.append({**p, "online": online, "active": state.cfg.server.base_url.rstrip("/") == p["base_url"].rstrip("/")})
         return {"active_base_url": state.cfg.server.base_url, "providers": results}
 
+    # ---------------- Autonomous Self-Verification Demo ----------------
+    @r.get("/demo/trace")
+    async def get_demo_trace() -> dict[str, Any]:
+        import json
+
+        tf = state.cfg.project_root / "docs" / "demo_run_trace.json"
+        if not tf.is_file():
+            return {"ok": False, "message": "No recorded demo trace yet. Run POST /api/os/demo/run."}
+        return json.loads(tf.read_text(encoding="utf-8"))
+
+    @r.post("/demo/run")
+    async def run_demo_now() -> dict[str, Any]:
+        import importlib.util
+
+        script = state.cfg.project_root / "scripts" / "run_autonomous_demo.py"
+        if not script.is_file():
+            raise HTTPException(status_code=404, detail="scripts/run_autonomous_demo.py not found.")
+        spec = importlib.util.spec_from_file_location("run_autonomous_demo", str(script))
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        trace = await mod.run_live_demo()
+        return trace
+
     # ---------------- Settings ----------------
     @r.get("/settings")
     async def get_settings() -> dict[str, Any]:

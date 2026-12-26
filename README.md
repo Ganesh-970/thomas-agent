@@ -3,6 +3,12 @@
 </p>
 
 <p align="center">
+  <img src="assets/demo_execution.gif" alt="Thomas Agent Real Autonomous Execution Trace Replay" width="100%" />
+  <br />
+  <sub><em>Verified real execution trace (zero mocks) — recorded by <code>python scripts/run_autonomous_demo.py</code> · <a href="docs/AUTONOMOUS_DEMO.md">Full Report</a> · <a href="docs/BENCHMARKS.md">Measured Benchmarks</a></em></sub>
+</p>
+
+<p align="center">
   <img src="assets/demo.gif" alt="Thomas Agent v0.2.0 Animated Feature Preview (20s)" width="100%" />
   <br />
   <sub><em>20-second animated feature preview — Chat honesty guards · Autonomous Project Builder · PR Reviewer · Local RAG Knowledge Brain · 19 Plugins &amp; 7 Skills</em></sub>
