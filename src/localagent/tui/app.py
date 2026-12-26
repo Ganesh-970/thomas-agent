@@ -73,7 +73,7 @@ class LocalAgentTUI(App[None]):
         await self.runtime.initialize(resume_latest=False)
         self.set_interval(0.14, self._on_anim_tick)
         self.log_system(
-            f"Ready · cwd={self.runtime.cwd} · endpoint={self.cfg.server.base_url}\n"
+            f"{self.cfg.app.name} ready · cwd={self.runtime.cwd} · endpoint={self.cfg.server.base_url}\n"
             "Press `/` to browse all commands · click the red mascot (or /pet) for a wave · Esc cancels."
         )
         asyncio.create_task(self._boot_background())
@@ -272,7 +272,7 @@ class LocalAgentTUI(App[None]):
             cid = d.get("call_id", d.get("tool", ""))
             card = self._tool_cards.get(cid)
             if card:
-                note = "" if d.get("ok") else str(d.get("error", ""))[:120]
+                note = "" if d.get("ok") else str(d.get("error", ""))[:260]
                 card.mark_done(bool(d.get("ok")), float(d.get("dispatch_ms", 0)), note)
         elif k == "gpu_swap_status":
             activity.update_phase("gpu_swap", detail=f"{d.get('phase')}: {d.get('reason') or d.get('alias') or ''}")

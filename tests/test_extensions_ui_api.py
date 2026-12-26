@@ -198,3 +198,141 @@ def test_parse_owner_repo_and_github_missing_skill_no_retry(tmp_path: Path, monk
     assert res["name"] == "my-skill"
     assert res["scope"] == "personal"
 
+
+def test_registry_propagates_soft_errors_and_denials(tmp_path: Path) -> None:
+    import asyncio
+
+    from localagent.runtime.cache import SessionCache
+    from localagent.runtime.modes import AgentMode
+    from localagent.runtime.permissions import PermissionManager
+    from localagent.tools.registry import ToolContext, ToolRegistry, ToolSpec
+
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    reg = ToolRegistry()
+
+    async def soft_fail(_ctx, _args):
+        return {"ok": False, "retryable": False, "error": "No SKILL.md found"}
+
+    async def denied(_ctx, _args):
+        return {"approved": False, "reason": "user cancelled"}
+
+    reg.register(ToolSpec(name="soft_fail", description="x", parameters={"type": "object"}, handler=soft_fail))
+    reg.register(ToolSpec(name="denied_op", description="x", parameters={"type": "object"}, handler=denied))
+
+    ctx = ToolContext(cfg=cfg, cwd=tmp_path, mode=AgentMode.NORMAL, cache=SessionCache(), permissions=PermissionManager(cfg))
+    r1 = asyncio.run(reg.execute_one(ctx, "soft_fail", {}))
+    assert r1["ok"] is False
+    assert "No SKILL.md found" in r1["error"]
+
+    r2 = asyncio.run(reg.execute_one(ctx, "denied_op", {}))
+    assert r2["ok"] is False
+    assert "Denied: user cancelled" in r2["error"]
+
+
+def test_runtime_blocks_retry_loop_and_hallucinated_install(tmp_path: Path) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from localagent.runtime.loop import AgentRuntime
+    from localagent.tools.registry import ToolRegistry, ToolSpec
+
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    cfg.app.name = "Thomas Agent"
+    cfg.app.data_dir = str(tmp_path / "data")
+    reg = ToolRegistry()
+    calls = {"n": 0}
+
+    async def fail_skill(_ctx, _args):
+        calls["n"] += 1
+        return {"ok": False, "retryable": False, "error": "Repository 'Ganesh-970/clipvault' has no SKILL.md"}
+
+    reg.register(
+        ToolSpec(
+            name="install_skill_from_github",
+            description="Install skill",
+            parameters={"type": "object", "properties": {"url_or_repo": {"type": "string"}}},
+            handler=fail_skill,
+            read_only=False,
+        )
+    )
+
+    rt = AgentRuntime(cfg=cfg, cwd=tmp_path, registry=reg)
+    step = {"i": 0}
+
+    async def fake_complete(**_kwargs):
+        step["i"] += 1
+        if step["i"] in (1, 2):
+            # Model stubbornly tries calling the exact same failing URL twice
+            return SimpleNamespace(
+                content="",
+                tool_calls=[
+                    {
+                        "id": f"c{step['i']}",
+                        "type": "function",
+                        "function": {
+                            "name": "install_skill_from_github",
+                            "arguments": '{"url_or_repo": "https://github.com/Ganesh-970/clipvault"}',
+                        },
+                    }
+                ],
+                ttft_ms=10.0,
+                tokens_per_sec=50.0,
+            )
+        # Then model hallucinates success
+        return SimpleNamespace(
+            content="The skill from GitHub has been installed successfully.",
+            tool_calls=[],
+            ttft_ms=10.0,
+            tokens_per_sec=50.0,
+        )
+
+    rt.llm.complete_streaming = fake_complete  # type: ignore[method-assign]
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    out = asyncio.run(rt.run_turn("install skill from github https://github.com/Ganesh-970/clipvault", emit))
+    # Identical retryable=False call must only hit handler ONCE
+    assert calls["n"] == 1
+    # Final output AND history must reflect real failure, NOT fake success or media instructions
+    assert "TOOL FAILED" in out["text"]
+    assert "has no SKILL.md" in out["text"]
+    assert "Real saved images" not in out["text"]
+    assert "Thomas Agent Verification" in rt.history[-1]["content"]
+    assert "installed successfully" not in rt.history[-1]["content"].lower()
+
+
+def test_non_media_hallucination_guard_uses_app_name_not_media_hint(tmp_path: Path) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from localagent.runtime.loop import AgentRuntime
+    from localagent.tools.registry import ToolRegistry
+
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    cfg.app.name = "Thomas Agent"
+    cfg.app.data_dir = str(tmp_path / "data")
+    rt = AgentRuntime(cfg=cfg, cwd=tmp_path, registry=ToolRegistry())
+
+    async def fake_complete(**_kwargs):
+        return SimpleNamespace(
+            content="The skill was installed successfully at localagent/skills/clipvault.",
+            tool_calls=[],
+            ttft_ms=10.0,
+            tokens_per_sec=50.0,
+        )
+
+    rt.llm.complete_streaming = fake_complete  # type: ignore[method-assign]
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    out = asyncio.run(rt.run_turn("did u complete installing the skill?", emit))
+    assert "Thomas Agent Verification — ACTION NOT EXECUTED" in out["text"]
+    assert "Real saved images" not in out["text"]
+    assert "/skills" in out["text"]
+    assert "ACTION NOT EXECUTED" in rt.history[-1]["content"]
+
+

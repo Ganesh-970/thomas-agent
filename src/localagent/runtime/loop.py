@@ -46,10 +46,17 @@ _OFFICE_FOCUSED_TOOLS: frozenset[str] = frozenset(
 
 _FAKE_ACTION_CLAIM_RE = (
     r"(\[insert\s+[^\]]*link[^\]]*\]|"
-    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved)\b|"
-    r"\bhave\s+(downloaded|saved|edited|created|completed\s+the\s+image)\b|"
+    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved|installed)\b|"
+    r"\bwas\s+(downloaded|saved|edited|created|copied|moved|installed)\b|"
+    r"\binstalled\s+successfully\b|"
+    r"\bsuccessfully\s+(downloaded|saved|edited|created|installed)\b|"
+    r"\bhave\s+(downloaded|saved|edited|created|installed|completed\s+the\s+image)\b|"
     r"\b(is\s+located\s+at|can\s+be\s+found\s+at|should\s+now\s+be\s+visible|saved\s+to\s+the\s+specified\s+path|"
     r"downloaded\s+to\s+the\s+(specified\s+path|`?downloads`?))\b)"
+)
+_MEDIA_CONTEXT_RE = re.compile(
+    r"\b(image|images|photo|photos|pic|pics|picture|pictures|edit|inpaint|generate|draw|media)\b",
+    re.IGNORECASE,
 )
 
 
@@ -383,6 +390,10 @@ class AgentRuntime:
         last_ttft = 0.0
         last_tps = 0.0
         total_tool_calls = 0
+        succeeded_tools = 0
+        failed_tools: list[dict[str, str]] = []
+        blocked_repeat_keys: set[tuple[str, str]] = set()
+        failed_attempt_counts: dict[tuple[str, str], int] = {}
 
         async def _on_token(tok: str) -> None:
             await emit(AgentEvent("token", {"text": tok}))
@@ -498,9 +509,24 @@ class AgentRuntime:
                     )
 
             if parsed_calls:
-                # Run pre_tool hooks; block any call where a hook returns non-zero
+                # Run pre_tool hooks + block repeated identical failed/non-retryable calls
                 allowed_calls: list[tuple[str, str, dict[str, Any]]] = []
                 for cid, name, args in parsed_calls:
+                    call_key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+                    if call_key in blocked_repeat_keys:
+                        err_msg = (
+                            f"Stopped repeated failing call to `{name}` with identical arguments. "
+                            "Report the previous error directly to the user instead of retrying."
+                        )
+                        await emit(AgentEvent("error", {"error": err_msg, "tool": name, "call_id": cid}))
+                        tm = {
+                            "role": "tool",
+                            "tool_call_id": cid,
+                            "name": name,
+                            "content": json.dumps({"ok": False, "retryable": False, "error": err_msg}),
+                        }
+                        self.history.append(tm)
+                        continue
                     h_res = await self.hooks.run("pre_tool", cwd=self.cwd, tool_name=name, payload=args)
                     blocker = next((r for r in h_res if r.blocked), None)
                     if blocker:
@@ -515,10 +541,20 @@ class AgentRuntime:
                 results = await self.registry.execute_batch(ctx, allowed_calls) if allowed_calls else []
                 total_tool_calls += len(results)
 
-                for (cid, name, args), res in zip(allowed_calls, results):
+                for (_cid, name, args), res in zip(allowed_calls, results):
                     await self.hooks.run("post_tool", cwd=self.cwd, tool_name=name, payload={"ok": res.get("ok"), "args": args})
-                    if not res.get("ok"):
-                        await self.hooks.run("on_error", cwd=self.cwd, tool_name=name, payload={"error": res.get("error")})
+                    if res.get("ok"):
+                        succeeded_tools += 1
+                    else:
+                        err_str = str(res.get("error") or "Tool failed")
+                        failed_tools.append({"tool": name, "error": err_str})
+                        call_key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+                        failed_attempt_counts[call_key] = failed_attempt_counts.get(call_key, 0) + 1
+                        inner_res = res.get("result")
+                        non_retryable = isinstance(inner_res, dict) and inner_res.get("retryable") is False
+                        if non_retryable or failed_attempt_counts[call_key] >= 2:
+                            blocked_repeat_keys.add(call_key)
+                        await self.hooks.run("on_error", cwd=self.cwd, tool_name=name, payload={"error": err_str})
 
                 # Sync cwd back in case `set_cwd` ran
                 if ctx.cwd != self.cwd:
@@ -549,28 +585,47 @@ class AgentRuntime:
 
         import re as _re
 
-        # Strict factual guard: catch fabricated file/image/download claims when NO tool actually ran
-        if total_tool_calls == 0 and _re.search(_FAKE_ACTION_CLAIM_RE, final_text, _re.IGNORECASE):
-            saved_count = (
-                len(self.media_orchestrator.gallery())
-                if self.media_orchestrator and hasattr(self.media_orchestrator, "gallery")
-                else 0
-            )
-            media_dir = (
-                str(self.cfg.media_path)
-                if hasattr(self.cfg, "media_path")
-                else "media/"
-            )
-            warning = (
-                "\n\n[LocalAgent Verification — ACTION NOT EXECUTED]\n"
-                "No tool actually ran in this turn, so NO file or image was edited, created, or downloaded.\n"
-                f"Real saved images in {media_dir}: {saved_count}\n"
-                "To actually edit a photo locally and save it to a specific file or folder, run:\n"
-                '  /edit <instruction> --img "C:\\full\\path\\to\\photo.jpg" --out "C:\\Users\\you\\Downloads\\edited_1.png"\n'
-                "Type /media to verify real saved files on disk."
-            )
+        # Strict factual guard: catch fabricated file/image/skill/download claims when NO tool succeeded
+        app_label = self.cfg.app.name
+        if succeeded_tools == 0 and _re.search(_FAKE_ACTION_CLAIM_RE, final_text, _re.IGNORECASE):
+            if failed_tools:
+                lines = [
+                    f"\n\n[{app_label} Verification — TOOL FAILED]",
+                    "The action did NOT succeed. Real tool error(s):",
+                ]
+                for ft in failed_tools[-3:]:
+                    lines.append(f"  ✗ {ft['tool']}: {ft['error']}")
+                warning = "\n".join(lines)
+                err_note = "Blocked false success claim after tool failure."
+            elif route.task_kind in {"image_edit", "image_gen"} or _MEDIA_CONTEXT_RE.search(user_text):
+                saved_count = (
+                    len(self.media_orchestrator.gallery())
+                    if self.media_orchestrator and hasattr(self.media_orchestrator, "gallery")
+                    else 0
+                )
+                media_dir = str(self.cfg.media_path) if hasattr(self.cfg, "media_path") else "media/"
+                warning = (
+                    f"\n\n[{app_label} Verification — ACTION NOT EXECUTED]\n"
+                    "No tool actually ran in this turn, so NO file or image was edited, created, or downloaded.\n"
+                    f"Real saved images in {media_dir}: {saved_count}\n"
+                    "To actually edit a photo locally and save it to a specific file or folder, run:\n"
+                    '  /edit <instruction> --img "C:\\full\\path\\to\\photo.jpg" --out "C:\\Users\\you\\Downloads\\edited_1.png"\n'
+                    "Type /media to verify real saved files on disk."
+                )
+                err_note = "Blocked unverified file/image claim (0 tools ran)."
+            else:
+                warning = (
+                    f"\n\n[{app_label} Verification — ACTION NOT EXECUTED]\n"
+                    "No tool actually ran in this turn, so NO file, skill, or MCP config was modified or installed.\n"
+                    "Use `/skills` to verify installed skills, `/mcp` to check MCP servers, or `/files` to inspect disk."
+                )
+                err_note = "Blocked unverified action claim (0 tools ran)."
+
             final_text = warning.lstrip()
-            await emit(AgentEvent("error", {"error": "Blocked unverified file/image claim (0 tools ran)."}))
+            # Overwrite last assistant message in history so follow-up turns never build on a hallucination
+            if self.history and self.history[-1].get("role") == "assistant":
+                self.history[-1]["content"] = final_text
+            await emit(AgentEvent("error", {"error": err_note}))
             await emit(AgentEvent("token", {"text": warning}))
 
         total_ms = round((time.perf_counter() - turn_t0) * 1000.0, 1)

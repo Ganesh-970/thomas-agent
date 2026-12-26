@@ -95,7 +95,7 @@ async def tool_fetch_url(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
         raise ValueError("URL must start with http:// or https://")
 
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        resp = await client.get(url, headers={"User-Agent": "LocalAgent/0.1"})
+        resp = await client.get(url, headers={"User-Agent": "ThomasAgent/0.2"})
         resp.raise_for_status()
         ctype = resp.headers.get("content-type", "")
         raw = resp.text

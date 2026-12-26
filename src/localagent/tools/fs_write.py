@@ -176,7 +176,7 @@ async def tool_apply_patch(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     backups: list[tuple[Path, str | None]] = []
 
     def _commit() -> None:
-        for ch, rp in targets:
+        for _ch, rp in targets:
             p: Path = rp.real_path
             if p.is_file():
                 backups.append((p, p.read_text(encoding="utf-8")))

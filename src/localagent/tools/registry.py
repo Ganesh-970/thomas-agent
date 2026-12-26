@@ -126,13 +126,25 @@ class ToolRegistry:
         try:
             result = await spec.handler(ctx, arguments)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            payload = {
-                "ok": True,
+            # Respect soft failures & approval denials reported by tool handlers
+            outer_ok = True
+            outer_error: str | None = None
+            if isinstance(result, dict):
+                if result.get("ok") is False and result.get("error"):
+                    outer_ok = False
+                    outer_error = str(result.get("error"))
+                elif result.get("approved") is False:
+                    outer_ok = False
+                    outer_error = f"Denied: {result.get('reason') or 'not approved'}"
+            payload: dict[str, Any] = {
+                "ok": outer_ok,
                 "tool": name,
                 "call_id": call_id,
                 "result": result,
                 "dispatch_ms": round(elapsed_ms, 2),
             }
+            if outer_error is not None:
+                payload["error"] = outer_error
         except asyncio.CancelledError:
             raise
         except Exception as exc:

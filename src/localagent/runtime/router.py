@@ -49,7 +49,7 @@ _OFFICE_RE = re.compile(
     re.IGNORECASE,
 )
 _SKILL_OR_UTIL_RE = re.compile(
-    r"\b(skill|skills|github\.com/|remember\s+that|recall|memory|todo|checklist|tasks?|https?://)\b",
+    r"\b(skill|skills|mcp|mcps|plugin|plugins|github\.com/|remember\s+that|recall|memory|todo|checklist|tasks?|https?://)\b",
     re.IGNORECASE,
 )
 _CREATIVE_RE = re.compile(
