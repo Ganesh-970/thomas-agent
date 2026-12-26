@@ -17,6 +17,13 @@ interface PluginItem {
   icon: string;
   kind: 'builtin' | 'mcp_stdio' | 'mcp_http';
   enabled: boolean;
+  authenticated: boolean;
+  auth_method: string;
+  auth_detail: string;
+  oauth_supported: boolean;
+  console_url: string;
+  client_id_configured: boolean;
+  cli_auth_available: boolean;
   mcp_name: string;
   mcp_configured: boolean;
   required_cli: string;
@@ -91,6 +98,11 @@ function PluginIcon({ icon }: { icon: string }) {
     );
   }
   const glyphs: Record<string, string> = {
+    gdrive: '📂',
+    gcal: '📅',
+    gmail: '✉',
+    canva: '🎨',
+    figma: '❖',
     folder: '📁',
     git: '⎇',
     docker: '🐳',
@@ -121,6 +133,8 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
   const [pluginSearch, setPluginSearch] = useState('');
   const [configuringPlugin, setConfiguringPlugin] = useState<PluginItem | null>(null);
   const [pluginEnvDraft, setPluginEnvDraft] = useState<Record<string, string>>({});
+  const [oauthStatusText, setOauthStatusText] = useState<string>('');
+  const [oauthBusy, setOauthBusy] = useState(false);
 
   // Skills state
   const [skills, setSkills] = useState<SkillItem[]>([]);
@@ -242,6 +256,62 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
       showMsg(res.ok ? 'ok' : 'err', `${p.name}: ${res.message}`);
       await loadMcps();
     } catch (e) {
+      showMsg('err', extractError(e));
+    }
+  };
+
+  const handleAuthorizeInBrowser = async (p: PluginItem) => {
+    setOauthBusy(true);
+    setOauthStatusText('Opening authorization page in your browser…');
+    try {
+      const cidKey = Object.keys(pluginEnvDraft).find((k) => k.endsWith('_CLIENT_ID')) || '';
+      const csecKey = Object.keys(pluginEnvDraft).find((k) => k.endsWith('_CLIENT_SECRET')) || '';
+      const res = await apiPost<any>(`/api/plugins/${p.id}/oauth/start`, {
+        client_id: cidKey ? pluginEnvDraft[cidKey] : '',
+        client_secret: csecKey ? pluginEnvDraft[csecKey] : '',
+        open_browser: true,
+      });
+      setOauthStatusText(res.message || '');
+      if (res.auth_url) {
+        window.open(res.auth_url, '_blank', 'noopener,noreferrer');
+      }
+      if (!res.ok) {
+        showMsg('err', res.message || `Setup required for ${p.name}`);
+        setOauthBusy(false);
+        return;
+      }
+      // Poll OAuth status for up to 3 minutes
+      const pid = p.id;
+      const poll = async (attempt: number) => {
+        if (attempt > 90) {
+          setOauthBusy(false);
+          return;
+        }
+        try {
+          const st = await apiGet<any>(`/api/plugins/${pid}/oauth/status`);
+          if (st.plugins) setPlugins(st.plugins);
+          if (st.flow?.status === 'connected' || st.auth?.authenticated) {
+            setOauthBusy(false);
+            setOauthStatusText('');
+            showMsg('ok', `Authorized ${p.name} via browser!`);
+            setConfiguringPlugin(null);
+            await loadPlugins();
+            return;
+          }
+          if (st.flow?.status === 'error') {
+            setOauthBusy(false);
+            setOauthStatusText(st.flow.message || 'Authorization failed.');
+            showMsg('err', st.flow.message || 'Authorization failed.');
+            return;
+          }
+        } catch {
+          // keep polling briefly
+        }
+        setTimeout(() => poll(attempt + 1), 2000);
+      };
+      setTimeout(() => poll(0), 2000);
+    } catch (e) {
+      setOauthBusy(false);
       showMsg('err', extractError(e));
     }
   };
@@ -458,17 +528,37 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
                     <div className="ext-card-body">
                       <div className="ext-card-title-row">
                         <span className="ext-card-title">{p.name}</span>
-                        {p.enabled && <span className="ext-badge ok">Connected</span>}
-                        {!p.enabled && p.kind === 'builtin' && <span className="ext-badge system">Built-in</span>}
-                        {!p.enabled && !p.ready && p.readiness_note && (
-                          <span className="ext-badge">{p.missing_env.length ? 'Needs key' : 'Needs CLI'}</span>
+                        {(p.authenticated || (p.enabled && p.kind === 'builtin')) && (
+                          <span className="ext-badge ok">Connected</span>
+                        )}
+                        {p.enabled && !p.authenticated && p.kind !== 'builtin' && (
+                          <span className="ext-badge">Needs Auth</span>
+                        )}
+                        {!p.enabled && !p.authenticated && p.kind === 'builtin' && (
+                          <span className="ext-badge system">Built-in</span>
+                        )}
+                        {!p.enabled && !p.authenticated && p.oauth_supported && (
+                          <span className="ext-badge personal">Browser OAuth</span>
                         )}
                       </div>
                       <div className="ext-card-desc">{p.description}</div>
                     </div>
                     <div className="ext-card-actions row">
-                      {p.enabled ? (
+                      {p.enabled || p.authenticated ? (
                         <>
+                          {p.oauth_supported && !p.authenticated && (
+                            <button
+                              className="btn small primary"
+                              onClick={() => {
+                                setOauthStatusText('');
+                                setOauthBusy(false);
+                                setConfiguringPlugin(p);
+                                setPluginEnvDraft({});
+                              }}
+                            >
+                              Authorize
+                            </button>
+                          )}
                           <button className="btn small" onClick={() => handleTestPlugin(p)} title="Verify connection">
                             Test
                           </button>
@@ -484,6 +574,8 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
                         <button
                           className="ext-plus-btn"
                           onClick={() => {
+                            setOauthStatusText('');
+                            setOauthBusy(false);
                             setConfiguringPlugin(p);
                             setPluginEnvDraft({});
                           }}
@@ -711,6 +803,16 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
               <button className="ext-icon-btn" onClick={() => setConfiguringPlugin(null)}>✕</button>
             </div>
             <p className="ext-modal-sub">{configuringPlugin.note}</p>
+            {configuringPlugin.console_url && (
+              <div className="ext-muted-path">
+                Developer Console:{' '}
+                <a href={configuringPlugin.console_url} target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>
+                  {configuringPlugin.console_url}
+                </a>
+                <br />
+                Redirect URI: <code>http://127.0.0.1:8765/callback</code>
+              </div>
+            )}
             {configuringPlugin.env_fields.map((f) => (
               <div key={f.key} className="ext-field">
                 <label className="ext-label">{f.label}</label>
@@ -722,9 +824,25 @@ export function ExtensionsPanel({ initialTab = 'plugins', appName, onUseInChat }
                 />
               </div>
             ))}
+            {oauthStatusText && (
+              <div className="ext-banner ok" style={{ whiteSpace: 'pre-wrap' }}>
+                <span>{oauthStatusText}</span>
+              </div>
+            )}
             <div className="ext-modal-footer">
               <button className="btn" onClick={() => setConfiguringPlugin(null)}>Cancel</button>
-              <button className="btn primary" onClick={handleConnectPlugin}>Connect</button>
+              {configuringPlugin.oauth_supported && (
+                <button
+                  className="btn white-primary"
+                  disabled={oauthBusy}
+                  onClick={() => handleAuthorizeInBrowser(configuringPlugin)}
+                >
+                  {oauthBusy ? 'Waiting for browser…' : 'Authorize in Browser'}
+                </button>
+              )}
+              <button className="btn primary" onClick={handleConnectPlugin}>
+                {configuringPlugin.oauth_supported ? 'Save Token' : 'Connect'}
+              </button>
             </div>
           </div>
         </div>

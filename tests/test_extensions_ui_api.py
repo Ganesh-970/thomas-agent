@@ -397,4 +397,92 @@ def test_expanded_plugins_catalog_and_test_endpoint(tmp_path: Path, monkeypatch)
         assert any(m["name"] == "linear" and m["transport"] == "http" for m in mcps)
 
 
+def test_oauth_pkce_urls_and_no_fake_google_drive_connect(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from localagent.auth_flows import (
+        OAUTH_SPECS,
+        build_authorize_url,
+        delete_credential,
+        generate_pkce_pair,
+        get_real_auth_status,
+        save_credential,
+    )
+    from localagent.plugins import find_plugin_id_in_text
+    from localagent.runtime.loop import AgentRuntime
+    from localagent.tools.registry import ToolRegistry
+
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    # Aliases incl. common typo 'calender'
+    assert find_plugin_id_in_text("can u connect to my google drive?") == "google-drive"
+    assert find_plugin_id_in_text("connect canva") == "canva"
+    assert find_plugin_id_in_text("link my calender") == "google-calendar"
+
+    # PKCE authorize URLs for Google Drive & Canva
+    verifier, challenge = generate_pkce_pair()
+    assert verifier and challenge and verifier != challenge
+    gd_url = build_authorize_url(
+        OAUTH_SPECS["google-drive"], "cid-123", "http://127.0.0.1:8765/callback", "st-1", challenge
+    )
+    assert "accounts.google.com/o/oauth2/v2/auth" in gd_url
+    assert "code_challenge_method=S256" in gd_url
+    cv_url = build_authorize_url(
+        OAUTH_SPECS["canva"], "cv-123", "http://127.0.0.1:8765/callback", "st-2", challenge
+    )
+    assert "canva.com/api/oauth/authorize" in cv_url
+
+    # Real auth status must start False, become True only when real credential saved, False after delete
+    assert get_real_auth_status("google-drive")["authenticated"] is False
+    save_credential("google-drive", {"access_token": "tok_real_test", "method": "oauth_pkce"})
+    assert get_real_auth_status("google-drive")["authenticated"] is True
+    assert delete_credential("google-drive") is True
+    assert get_real_auth_status("google-drive")["authenticated"] is False
+
+    # Deterministic chat flow: "can u connect to my google drive?" -> "then connect"
+    cfg = LocalAgentConfig(project_root=tmp_path)
+    cfg.app.name = "Thomas Agent"
+    cfg.app.data_dir = str(tmp_path / "data")
+    rt = AgentRuntime(cfg=cfg, cwd=tmp_path, registry=ToolRegistry())
+
+    events = []
+
+    async def emit(ev):
+        events.append(ev)
+
+    with patch("webbrowser.open") as mock_open:
+        r1 = asyncio.run(rt.run_turn("can u connect to my google drive?", emit))
+        assert "NOT connected" in r1["text"]
+        assert "already connected" not in r1["text"].lower()
+        assert "/connect google-drive" in r1["text"]
+
+        # Follow-up "then connect" must detect google-drive from history and trigger browser auth flow
+        r2 = asyncio.run(rt.run_turn("then connect", emit))
+        assert "NOT connected" in r2["text"]
+        assert "console.cloud.google.com" in r2["text"]
+        assert mock_open.called
+
+
+def test_plugins_oauth_endpoints_and_catalog(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import patch
+
+    with _make_client(tmp_path, monkeypatch) as client:
+        plugins = client.get("/api/plugins").json()["plugins"]
+        ids = {p["id"] for p in plugins}
+        assert {"google-drive", "google-calendar", "gmail", "canva", "figma", "github", "notion", "slack", "linear", "supabase"} <= ids
+
+        with patch("webbrowser.open"):
+            rs = client.post("/api/plugins/canva/oauth/start", json={})
+            assert rs.status_code == 200
+            assert rs.json()["status"] == "needs_client_id"
+            assert "canva.com/developers" in rs.json()["console_url"]
+
+        st = client.get("/api/plugins/canva/oauth/status")
+        assert st.status_code == 200
+        assert st.json()["auth"]["authenticated"] is False
+
+
+
 

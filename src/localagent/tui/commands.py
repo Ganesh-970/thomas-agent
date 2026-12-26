@@ -32,7 +32,8 @@ SLASH_COMMANDS: list[SlashCommand] = [
     SlashCommand("/skills", "/skills", "List installed System & Personal SKILL.md skills"),
     SlashCommand("/skill", "/skill <use|install|create|delete> ...", "Use, import (GitHub/local/ZIP), create, or delete skills"),
     SlashCommand("/clone", "/clone <github_url> [dest_dir]", "Clone a full GitHub repository to a verified local folder"),
-    SlashCommand("/plugins", "/plugins [connect|disconnect id]", "Manage GitHub, Supabase, and Notion plugins"),
+    SlashCommand("/plugins", "/plugins [connect|disconnect id]", "List/manage 19 plugins (Drive, Calendar, Canva, GitHub, Notion...)"),
+    SlashCommand("/connect", "/connect <plugin_id> [--client-id ID] [--client-secret SEC]", "Open real browser OAuth/login for Drive, Calendar, Canva, GitHub..."),
     SlashCommand("/tasks", "/tasks", "Show active multi-step task checklist"),
     SlashCommand("/memory", "/memory", "Show persistent local memory entries"),
     SlashCommand("/web", "/web <on|off>", "Toggle optional URL reading tool (OFF by default)"),
@@ -346,6 +347,63 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
             app.log_error(str(res.get("error") or res.get("reason") or "Clone failed."))
         return True
 
+    if cmd == "/connect":
+        import shlex
+
+        from localagent.auth_flows import OAUTH_SPECS, start_browser_auth_flow
+        from localagent.plugins import connect_plugin, find_plugin_id_in_text, get_plugin_def
+
+        if not arg:
+            ids = ", ".join(sorted(OAUTH_SPECS.keys()))
+            app.log_system(
+                f"Usage: /connect <plugin_id> [--client-id <ID>] [--client-secret <SECRET>]\n"
+                f"Supported OAuth / browser plugins: {ids}"
+            )
+            return True
+        try:
+            tokens = shlex.split(arg)
+        except ValueError:
+            tokens = arg.split()
+        raw_id = tokens[0]
+        pid = get_plugin_def(raw_id).id if get_plugin_def(raw_id) else (find_plugin_id_in_text(arg) or raw_id.lower())
+        pdef = get_plugin_def(pid)
+        if not pdef:
+            app.log_error(f"Unknown plugin '{raw_id}'. Run /plugins to see all available IDs.")
+            return True
+        cid = ""
+        csec = ""
+        i = 1
+        while i < len(tokens):
+            if tokens[i] == "--client-id" and i + 1 < len(tokens):
+                cid = tokens[i + 1]
+                i += 2
+            elif tokens[i] == "--client-secret" and i + 1 < len(tokens):
+                csec = tokens[i + 1]
+                i += 2
+            else:
+                i += 1
+        spec = OAUTH_SPECS.get(pdef.id)
+        if spec and (cid or csec):
+            extra_env: dict[str, str] = {}
+            if cid:
+                extra_env[spec.client_id_env] = cid
+            if csec and spec.client_secret_env:
+                extra_env[spec.client_secret_env] = csec
+            connect_plugin(app.cfg, pdef.id, env=extra_env, register_mcp=True)
+        ps = app.cfg.plugins.get(pdef.id)
+        flow = await start_browser_auth_flow(
+            pdef.id,
+            client_id=cid,
+            client_secret=csec,
+            env_overrides=dict(ps.env) if ps else {},
+            open_browser=True,
+        )
+        if flow.get("ok"):
+            app.log_system(f"[{pdef.name}] {flow.get('message')}")
+        else:
+            app.log_system(f"[{pdef.name}] {flow.get('message')}")
+        return True
+
     if cmd == "/plugins":
         from localagent.plugins import connect_plugin, disconnect_plugin, list_plugins
         from localagent.tools.mcp_client import get_mcp_manager
@@ -355,7 +413,7 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
             try:
                 res = connect_plugin(app.cfg, pid, register_mcp=True)
                 get_mcp_manager().sync_from_config(app.cfg.mcp_servers)
-                app.log_system(f"Connected plugin '{res['id']}' (MCP preset: {res['mcp_name']}).")
+                app.log_system(f"Enabled plugin '{res['id']}'. Run `/connect {res['id']}` for browser OAuth login if needed.")
             except Exception as exc:
                 app.log_error(str(exc))
             return True
@@ -365,15 +423,20 @@ async def handle_slash_command(app: LocalAgentTUI, raw: str) -> bool:
                 res = disconnect_plugin(app.cfg, pid)
                 if res.get("mcp_name"):
                     await get_mcp_manager().disconnect(res["mcp_name"])
-                app.log_system(f"Disconnected plugin '{res['id']}'.")
+                app.log_system(f"Disconnected plugin '{res['id']}' and cleared saved credentials.")
             except Exception as exc:
                 app.log_error(str(exc))
             return True
         items = list_plugins(app.cfg)
-        lines = ["Plugins (use `/plugins connect <id>` or `/plugins disconnect <id>`):"]
+        lines = ["Plugins (use `/connect <id>` for browser auth or `/plugins connect|disconnect <id>`):"]
         for p in items:
-            state = "CONNECTED" if p["enabled"] else "available"
-            lines.append(f"  - [{p['category']}] {p['id']} ({state}): {p['description']}")
+            if p.get("authenticated"):
+                state = f"CONNECTED ({p.get('auth_method')})"
+            elif p.get("kind") == "builtin" and p.get("ready"):
+                state = "BUILT-IN READY"
+            else:
+                state = "NOT CONNECTED"
+            lines.append(f"  - [{p['category']}] {p['id']} [{state}]: {p['description']}")
         app.log_system("\n".join(lines))
         return True
 

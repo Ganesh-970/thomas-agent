@@ -46,16 +46,23 @@ _OFFICE_FOCUSED_TOOLS: frozenset[str] = frozenset(
 
 _FAKE_ACTION_CLAIM_RE = (
     r"(\[insert\s+[^\]]*link[^\]]*\]|"
-    r"\b(?:yes,?\s+)?i\s+(?:just\s+|have\s+|already\s+)?(?:downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
-    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
-    r"\bwas\s+(downloaded|saved|edited|created|copied|moved|installed|cloned)\b|"
-    r"\b(?:installed|cloned)\s+successfully\b|"
-    r"\bsuccessfully\s+(downloaded|saved|edited|created|installed|cloned)\b|"
-    r"\bhave\s+(downloaded|saved|edited|created|installed|cloned|completed\s+the\s+image)\b|"
-    r"\bit(?:'s|\s+is)\s+(?:now\s+)?(installed|cloned|saved|downloaded)\b|"
+    r"\b(?:yes,?\s+)?i\s+(?:just\s+|have\s+|already\s+)?(?:downloaded|saved|edited|created|copied|moved|installed|cloned|connected)\b|"
+    r"\bi(?:'m|\s+am)\s+(?:already\s+|now\s+)?connected\b|"
+    r"\balready\s+connected\b|"
+    r"\bhas\s+been\s+(downloaded|saved|edited|created|copied|moved|installed|cloned|connected)\b|"
+    r"\bwas\s+(downloaded|saved|edited|created|copied|moved|installed|cloned|connected)\b|"
+    r"\b(?:installed|cloned|connected)\s+successfully\b|"
+    r"\bsuccessfully\s+(downloaded|saved|edited|created|installed|cloned|connected)\b|"
+    r"\bhave\s+(downloaded|saved|edited|created|installed|cloned|connected|completed\s+the\s+image)\b|"
+    r"\bit(?:'s|\s+is)\s+(?:now\s+)?(installed|cloned|saved|downloaded|connected)\b|"
     r"\b(is\s+located\s+at|can\s+be\s+found\s+at|should\s+now\s+be\s+visible|saved\s+to\s+the\s+specified\s+path|"
     r"downloaded\s+to\s+the\s+(specified\s+path|`?downloads`?))\b)"
 )
+_CONNECT_INTENT_RE = re.compile(
+    r"\b(connect|authorize|authorise|authenticate|oauth|sign\s+in|log\s+in|login|link\s+my)\b",
+    re.IGNORECASE,
+)
+_CONNECT_QUESTION_RE = re.compile(r"^\s*(can|could|do|are|will|would)\s+(you|u)\b", re.IGNORECASE)
 _GITHUB_URL_RE = re.compile(r"(https?://github\.com/[\w.-]+/[\w.-]+(?:/[^\s]*)?)", re.IGNORECASE)
 _INSTALL_INTENT_RE = re.compile(r"\b(install|add|import|clone|download|setup|get)\b", re.IGNORECASE)
 _MEDIA_CONTEXT_RE = re.compile(
@@ -360,6 +367,78 @@ class AgentRuntime:
                     await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
                     await emit(AgentEvent("done", self.last_metrics))
                     return {"ok": False, "error": "media_backend_unavailable", "text": msg, **self.last_metrics}
+
+        # Deterministic Plugin Connect / OAuth Browser Auth handler: NEVER fake "I'm already connected"!
+        if _CONNECT_INTENT_RE.search(user_text):
+            from localagent.auth_flows import get_real_auth_status, start_browser_auth_flow
+            from localagent.plugins import find_plugin_id_in_text, get_plugin_def
+
+            pid = find_plugin_id_in_text(user_text)
+            # Support follow-ups like "then connect" / "yes connect" referencing the prior turn
+            if not pid:
+                for prev in reversed(self.history[:-1][-6:]):
+                    cand = find_plugin_id_in_text(str(prev.get("content") or ""))
+                    if cand:
+                        pid = cand
+                        break
+
+            pdef = get_plugin_def(pid) if pid else None
+            if pdef is not None and pdef.kind != "builtin":
+                ps = self.cfg.plugins.get(pdef.id)
+                env_map = dict(ps.env) if ps else {}
+                auth = get_real_auth_status(pdef.id, env_map)
+                is_question = bool(_CONNECT_QUESTION_RE.search(user_text))
+
+                if auth.get("authenticated"):
+                    msg = (
+                        f"{pdef.name} IS verified as connected (method: `{auth['method']}`).\n"
+                        f"Detail: {auth['detail']}"
+                    )
+                elif is_question:
+                    action_hint = (
+                        f"Reply `connect {pdef.id}` or run `/connect {pdef.id}` to open the browser authorization flow."
+                    )
+                    if auth.get("cli_auth_available"):
+                        action_hint += " (Uses your installed CLI web login!)"
+                    elif not auth.get("client_id_configured") and auth.get("console_url"):
+                        action_hint += (
+                            f"\nSetup needed first: create an OAuth Client ID at {auth['console_url']} "
+                            f"(redirect URI: `http://127.0.0.1:8765/callback`), or open WebUI `Plugins · Skills · MCPs`."
+                        )
+                    msg = f"{pdef.name} is **NOT connected** right now.\n{action_hint}"
+                else:
+                    flow = await start_browser_auth_flow(
+                        pdef.id,
+                        env_overrides=env_map,
+                        open_browser=True,
+                    )
+                    if flow.get("ok"):
+                        msg = (
+                            f"Starting real {pdef.name} authorization in your browser…\n"
+                            f"{flow.get('message', '')}"
+                        )
+                    else:
+                        msg = (
+                            f"{pdef.name} is **NOT connected yet** — browser authorization could not start automatically.\n\n"
+                            f"{flow.get('message', '')}"
+                        )
+
+                self.history.append({"role": "assistant", "content": msg})
+                if self.session_id:
+                    await self.store.append_message(self.session_id, "assistant", msg)
+                await emit(AgentEvent("token", {"text": msg}))
+                total_ms = round((time.perf_counter() - turn_t0) * 1000.0, 1)
+                self.last_metrics = {
+                    "model": chosen_model,
+                    "task_kind": "plugin_connect",
+                    "ttft_ms": total_ms,
+                    "tokens_per_sec": 0.0,
+                    "total_ms": total_ms,
+                    "tool_calls": 1,
+                }
+                await self.hooks.run("post_turn", cwd=self.cwd, payload=self.last_metrics)
+                await emit(AgentEvent("done", self.last_metrics))
+                return {"ok": bool(auth.get("authenticated")), "text": msg, **self.last_metrics}
 
         # Deterministic GitHub install/clone handler: never let a 3B model fake an install!
         gh_match = _GITHUB_URL_RE.search(user_text)

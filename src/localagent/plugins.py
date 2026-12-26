@@ -6,6 +6,7 @@ import shutil
 from dataclasses import dataclass, field
 from typing import Any
 
+from localagent.auth_flows import get_real_auth_status
 from localagent.config import LocalAgentConfig, MCPServerConfig, PluginStateConfig
 
 
@@ -28,6 +29,92 @@ class PluginDefinition:
 
 
 PLUGIN_CATALOG: list[PluginDefinition] = [
+    # ---------- Google Workspace ----------
+    PluginDefinition(
+        id="google-drive",
+        name="Google Drive",
+        category="Google Workspace",
+        description="Search, read, and organize files in Google Drive",
+        icon="gdrive",
+        kind="mcp_stdio",
+        mcp_name="google-drive",
+        mcp_command="npx",
+        mcp_args=["-y", "@modelcontextprotocol/server-gdrive"],
+        required_cli="npx",
+        env_fields=[
+            {"key": "GOOGLE_CLIENT_ID", "label": "Google OAuth Client ID", "placeholder": "...apps.googleusercontent.com"},
+            {"key": "GOOGLE_CLIENT_SECRET", "label": "Google OAuth Client Secret", "placeholder": "GOCSPX-..."},
+        ],
+        note="Click Authorize in Browser (OAuth 2.0 + PKCE) after entering your Google Desktop OAuth Client ID.",
+    ),
+    PluginDefinition(
+        id="google-calendar",
+        name="Google Calendar",
+        category="Google Workspace",
+        description="List, create, and manage calendar events",
+        icon="gcal",
+        kind="mcp_stdio",
+        mcp_name="google-calendar",
+        mcp_command="npx",
+        mcp_args=["-y", "@cocal/google-calendar-mcp"],
+        required_cli="npx",
+        env_fields=[
+            {"key": "GOOGLE_CLIENT_ID", "label": "Google OAuth Client ID", "placeholder": "...apps.googleusercontent.com"},
+            {"key": "GOOGLE_CLIENT_SECRET", "label": "Google OAuth Client Secret", "placeholder": "GOCSPX-..."},
+        ],
+        note="Click Authorize in Browser (OAuth 2.0 + PKCE) after entering your Google Desktop OAuth Client ID.",
+    ),
+    PluginDefinition(
+        id="gmail",
+        name="Gmail",
+        category="Google Workspace",
+        description="Read and search Gmail messages",
+        icon="gmail",
+        kind="mcp_stdio",
+        mcp_name="gmail",
+        mcp_command="npx",
+        mcp_args=["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+        required_cli="npx",
+        env_fields=[
+            {"key": "GOOGLE_CLIENT_ID", "label": "Google OAuth Client ID", "placeholder": "...apps.googleusercontent.com"},
+            {"key": "GOOGLE_CLIENT_SECRET", "label": "Google OAuth Client Secret", "placeholder": "GOCSPX-..."},
+        ],
+        note="Click Authorize in Browser (OAuth 2.0 + PKCE) after entering your Google Desktop OAuth Client ID.",
+    ),
+    # ---------- Design & Media ----------
+    PluginDefinition(
+        id="canva",
+        name="Canva",
+        category="Design & Media",
+        description="Browse, create, and export Canva designs",
+        icon="canva",
+        kind="mcp_http",
+        mcp_name="canva",
+        mcp_url="https://mcp.canva.com/mcp",
+        env_fields=[
+            {"key": "CANVA_CLIENT_ID", "label": "Canva Integration Client ID", "placeholder": "OC-..."},
+            {"key": "CANVA_CLIENT_SECRET", "label": "Canva Integration Client Secret", "placeholder": "cnvca..."},
+        ],
+        note="Authorizes via Canva Connect OAuth 2.0 + PKCE in your browser.",
+    ),
+    PluginDefinition(
+        id="figma",
+        name="Figma",
+        category="Design & Media",
+        description="Inspect Figma files, frames, and design tokens",
+        icon="figma",
+        kind="mcp_stdio",
+        mcp_name="figma",
+        mcp_command="npx",
+        mcp_args=["-y", "figma-developer-mcp"],
+        required_cli="npx",
+        env_fields=[
+            {"key": "FIGMA_API_KEY", "label": "Figma Personal Access Token (optional if using OAuth)", "placeholder": "figd_..."},
+            {"key": "FIGMA_CLIENT_ID", "label": "Figma OAuth Client ID (optional)", "placeholder": "..."},
+            {"key": "FIGMA_CLIENT_SECRET", "label": "Figma OAuth Client Secret (optional)", "placeholder": "..."},
+        ],
+        note="Authorize via Figma OAuth in your browser or paste a Figma Personal Access Token.",
+    ),
     # ---------- Developer Tools ----------
     PluginDefinition(
         id="github",
@@ -271,6 +358,7 @@ def list_plugins(cfg: LocalAgentConfig, query: str = "") -> list[dict[str, Any]]
         env = dict(ps.env) if ps else {}
         mcp_cfg = cfg.mcp_servers.get(p.mcp_name) if p.mcp_name else None
         status = _check_plugin_readiness(p, env)
+        auth = get_real_auth_status(p.id, env)
         out.append(
             {
                 "id": p.id,
@@ -280,6 +368,13 @@ def list_plugins(cfg: LocalAgentConfig, query: str = "") -> list[dict[str, Any]]
                 "icon": p.icon,
                 "kind": p.kind,
                 "enabled": bool(ps and ps.enabled),
+                "authenticated": bool(auth.get("authenticated")),
+                "auth_method": auth.get("method", "none"),
+                "auth_detail": auth.get("detail", ""),
+                "oauth_supported": bool(auth.get("oauth_supported")),
+                "console_url": auth.get("console_url", ""),
+                "client_id_configured": bool(auth.get("client_id_configured")),
+                "cli_auth_available": bool(auth.get("cli_auth_available")),
                 "mcp_name": p.mcp_name,
                 "mcp_configured": mcp_cfg is not None,
                 "required_cli": p.required_cli,
@@ -349,10 +444,53 @@ def connect_plugin(
 
 
 def disconnect_plugin(cfg: LocalAgentConfig, plugin_id: str) -> dict[str, Any]:
+    from localagent.auth_flows import delete_credential
+
     p = get_plugin_def(plugin_id)
     if p is None:
         raise KeyError(f"Unknown plugin: {plugin_id}")
     if p.id in cfg.plugins:
         cfg.plugins[p.id].enabled = False
+    delete_credential(p.id)
     cfg.save()
     return {"id": p.id, "enabled": False, "mcp_name": p.mcp_name}
+
+
+_PLUGIN_ALIASES: list[tuple[str, str]] = [
+    ("google drive", "google-drive"),
+    ("google-drive", "google-drive"),
+    ("gdrive", "google-drive"),
+    ("my drive", "google-drive"),
+    ("drive", "google-drive"),
+    ("google calendar", "google-calendar"),
+    ("google-calendar", "google-calendar"),
+    ("gcal", "google-calendar"),
+    ("calendar", "google-calendar"),
+    ("calender", "google-calendar"),  # common misspelling
+    ("gmail", "gmail"),
+    ("canva", "canva"),
+    ("figma", "figma"),
+    ("github", "github"),
+    ("notion", "notion"),
+    ("slack", "slack"),
+    ("linear", "linear"),
+    ("supabase", "supabase"),
+    ("postgres", "postgres"),
+    ("postgresql", "postgres"),
+    ("sqlite", "sqlite"),
+    ("docker", "docker"),
+    ("playwright", "playwright"),
+    ("brave search", "brave-search"),
+    ("brave", "brave-search"),
+]
+
+
+def find_plugin_id_in_text(text: str) -> str | None:
+    """Match a plugin/app mention in natural language (handles typos like 'calender')."""
+    import re
+
+    tl = text.lower()
+    for phrase, pid in _PLUGIN_ALIASES:
+        if re.search(rf"\b{re.escape(phrase)}\b", tl):
+            return pid
+    return None

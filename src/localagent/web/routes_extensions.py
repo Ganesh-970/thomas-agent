@@ -63,6 +63,12 @@ class PluginConnectBody(BaseModel):
     register_mcp: bool = True
 
 
+class PluginOAuthStartBody(BaseModel):
+    client_id: str = ""
+    client_secret: str = ""
+    open_browser: bool = True
+
+
 def _save_and_register_mcp(state: Any, name: str, sc: MCPServerConfig) -> dict[str, Any]:
     clean_name = name.strip()
     if not clean_name:
@@ -180,6 +186,46 @@ def build_router(state: Any) -> APIRouter:
             except Exception as exc:
                 return {"ok": False, "plugin": p.id, "message": str(exc)}
         return {"ok": False, "plugin": p.id, "message": f"Plugin '{p.name}' is not connected yet."}
+
+    @r.post("/api/plugins/{plugin_id}/oauth/start")
+    async def api_plugin_oauth_start(plugin_id: str, body: PluginOAuthStartBody) -> dict[str, Any]:
+        from localagent.auth_flows import OAUTH_SPECS, start_browser_auth_flow
+
+        p = get_plugin_def(plugin_id)
+        if p is None:
+            raise HTTPException(status_code=404, detail=f"Unknown plugin: {plugin_id}")
+        spec = OAUTH_SPECS.get(p.id)
+        if spec and (body.client_id.strip() or body.client_secret.strip()):
+            extra_env: dict[str, str] = {}
+            if body.client_id.strip():
+                extra_env[spec.client_id_env] = body.client_id.strip()
+            if body.client_secret.strip() and spec.client_secret_env:
+                extra_env[spec.client_secret_env] = body.client_secret.strip()
+            connect_plugin(state.cfg, p.id, env=extra_env, register_mcp=True)
+
+        ps = state.cfg.plugins.get(p.id)
+        flow = await start_browser_auth_flow(
+            p.id,
+            client_id=body.client_id.strip(),
+            client_secret=body.client_secret.strip(),
+            env_overrides=dict(ps.env) if ps else {},
+            open_browser=body.open_browser,
+        )
+        return {**flow, "plugins": list_plugins(state.cfg)}
+
+    @r.get("/api/plugins/{plugin_id}/oauth/status")
+    async def api_plugin_oauth_status(plugin_id: str) -> dict[str, Any]:
+        from localagent.auth_flows import get_oauth_flow_state, get_real_auth_status
+
+        p = get_plugin_def(plugin_id)
+        if p is None:
+            raise HTTPException(status_code=404, detail=f"Unknown plugin: {plugin_id}")
+        ps = state.cfg.plugins.get(p.id)
+        flow = get_oauth_flow_state(p.id)
+        auth = get_real_auth_status(p.id, dict(ps.env) if ps else {})
+        if auth.get("authenticated") and flow.get("status") != "connected":
+            flow = {"status": "connected", "message": auth.get("detail", "Connected")}
+        return {"flow": flow, "auth": auth, "plugins": list_plugins(state.cfg)}
 
     @r.post("/api/plugins/{plugin_id}/disconnect")
     async def api_disconnect_plugin(plugin_id: str) -> dict[str, Any]:
