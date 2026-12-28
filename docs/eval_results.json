@@ -1,0 +1,65 @@
+{
+  "tasks_total": 6,
+  "tasks_passed": 6,
+  "task_success_rate_pct": 100.0,
+  "tool_call_accuracy_pct": 94.1,
+  "recovery_rate_pct": 100.0,
+  "estimated_tokens_total": 2580,
+  "total_elapsed_ms": 3747.4,
+  "results": [
+    {
+      "task": "create_python_project",
+      "passed": true,
+      "tool_calls": 8,
+      "tool_accurate": 8,
+      "recovered": false,
+      "tokens_est": 1200,
+      "elapsed_ms": 2145.7
+    },
+    {
+      "task": "find_and_fix_bug",
+      "passed": true,
+      "tool_calls": 2,
+      "tool_accurate": 2,
+      "recovered": false,
+      "tokens_est": 350,
+      "elapsed_ms": 171.4
+    },
+    {
+      "task": "write_and_execute_tests",
+      "passed": true,
+      "tool_calls": 2,
+      "tool_accurate": 2,
+      "recovered": false,
+      "tokens_est": 250,
+      "elapsed_ms": 1291.3
+    },
+    {
+      "task": "refactor_codebase",
+      "passed": true,
+      "tool_calls": 2,
+      "tool_accurate": 2,
+      "recovered": false,
+      "tokens_est": 200,
+      "elapsed_ms": 18.7
+    },
+    {
+      "task": "review_github_pr",
+      "passed": true,
+      "tool_calls": 1,
+      "tool_accurate": 1,
+      "recovered": false,
+      "tokens_est": 400,
+      "elapsed_ms": 118.2
+    },
+    {
+      "task": "recover_from_bad_tool_call",
+      "passed": true,
+      "tool_calls": 2,
+      "tool_accurate": 1,
+      "recovered": true,
+      "tokens_est": 180,
+      "elapsed_ms": 2.1
+    }
+  ]
+}

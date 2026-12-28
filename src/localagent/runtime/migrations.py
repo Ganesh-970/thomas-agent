@@ -190,10 +190,17 @@ DEFAULT_KB_COLLECTIONS: list[tuple[str, str, str]] = [
 
 
 async def apply_migrations(conn: aiosqlite.Connection) -> None:
+    from localagent.memory_v2 import MEMORY_SCHEMA_SQL
+
     await conn.executescript(SCHEMA_SQL)
+    await conn.executescript(MEMORY_SCHEMA_SQL)
     await conn.execute(
         "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
         (1, "master_os_v1", time.time()),
+    )
+    await conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+        (2, "memory_v2_and_permissions", time.time()),
     )
     now = time.time()
     for cid, name, desc in DEFAULT_KB_COLLECTIONS:

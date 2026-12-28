@@ -394,7 +394,7 @@ class ProjectBuilderService:
     def set_control(self, project_id: str, action: str) -> None:
         self._controls[project_id] = action  # run | pause | cancel
 
-    async def execute_project(self, project_id: str) -> dict[str, Any]:
+    async def execute_project(self, project_id: str, *, checkpoint_mode: bool = False, max_steps: int | None = None) -> dict[str, Any]:
         proj = await self.get_project(project_id)
         arch = proj["architecture"]
         root = Path(proj["target_dir"])
@@ -408,10 +408,26 @@ class ProjectBuilderService:
         created_files: list[str] = []
         verify_summary = ""
         security_summary: dict[str, Any] = {}
+        steps_run = 0
 
         for task in proj["tasks"]:
             if task["status"] == "done":
                 continue
+            if checkpoint_mode and steps_run >= 1:
+                await self.conn.execute(
+                    "UPDATE builder_projects SET status='awaiting_approval', updated_at=? WHERE id=?",
+                    (time.time(), project_id),
+                )
+                await self.conn.commit()
+                return await self.get_project(project_id)
+            if max_steps is not None and steps_run >= max_steps:
+                await self.conn.execute(
+                    "UPDATE builder_projects SET status='paused', updated_at=? WHERE id=?",
+                    (time.time(), project_id),
+                )
+                await self.conn.commit()
+                return await self.get_project(project_id)
+            steps_run += 1
             ctrl = self._controls.get(project_id, "run")
             if ctrl == "pause":
                 await self.conn.execute("UPDATE builder_projects SET status='paused', updated_at=? WHERE id=?", (time.time(), project_id))

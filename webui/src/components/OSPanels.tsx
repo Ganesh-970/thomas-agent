@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiDelete, apiGet, apiPost } from '../api/client';
+import { WorkflowBuilder } from './WorkflowBuilder';
 
 function msgOf(e: unknown): string {
   const s = e instanceof Error ? e.message : String(e);
@@ -50,10 +51,23 @@ export function ProjectBuilderPanel() {
     }
   };
 
-  const run = async (id: string) => {
+  const run = async (id: string, checkpoint = false) => {
     setBusy(true);
     try {
-      const res = await apiPost<any>(`/api/os/builder/projects/${id}/run`, {});
+      const res = await apiPost<any>(`/api/os/builder/projects/${id}/run?checkpoint=${checkpoint}`, {});
+      setSelected(res.project);
+      await load();
+    } catch (e) {
+      setNote(msgOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approveNext = async (id: string) => {
+    setBusy(true);
+    try {
+      const res = await apiPost<any>(`/api/os/builder/projects/${id}/approve`, {});
       setSelected(res.project);
       await load();
     } catch (e) {
@@ -111,7 +125,10 @@ export function ProjectBuilderPanel() {
               <strong>{selected.name} — {selected.status}</strong>
               <div className="row">
                 {selected.status !== 'completed' && (
-                  <button className="btn small primary" disabled={busy} onClick={() => run(selected.id)}>Execute Build</button>
+                  <>
+                    <button className="btn small primary" disabled={busy} onClick={() => run(selected.id, false)}>Execute Build</button>
+                    <button className="btn small" disabled={busy} onClick={() => approveNext(selected.id)}>Approve Next Stage</button>
+                  </>
                 )}
                 <button className="btn small" onClick={() => control(selected.id, 'pause')}>Pause</button>
                 <button className="btn small" onClick={() => control(selected.id, 'resume')}>Resume</button>
@@ -454,6 +471,7 @@ export function MultiAgentPanel() {
           </label>
           <button className="btn white-primary" onClick={createAndRun}>Run Agent Graph</button>
         </div>
+        <WorkflowBuilder onExecuted={(r) => { setActive(r); load(); }} />
         {runs.length > 0 && (
           <div className="row">
             {runs.slice(0, 5).map((r) => (

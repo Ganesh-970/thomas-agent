@@ -1,25 +1,37 @@
 {
-  "name": "localagent-vscode",
-  "displayName": "LocalAgent Companion",
-  "description": "Connect VS Code to your local LocalAgent server (TUI, Web UI, ask about selection, and bench).",
-  "version": "0.1.0",
-  "publisher": "localagent",
+  "name": "thomas-agent-vscode",
+  "displayName": "Thomas Agent Companion",
+  "description": "VS Code coding assistant powered by local Thomas Agent (explain, unit tests, refactor, diagnose error, project chat, TUI, Web UI & bench).",
+  "version": "0.3.0",
+  "publisher": "thomas-agent",
   "engines": { "vscode": "^1.85.0" },
-  "categories": ["Other", "Programming Languages"],
+  "categories": ["Programming Languages", "Machine Learning", "Other"],
   "activationEvents": ["onStartupFinished"],
   "main": "./extension.js",
   "contributes": {
     "commands": [
-      { "command": "localagent.openTui", "title": "LocalAgent: Open Terminal UI" },
-      { "command": "localagent.openWeb", "title": "LocalAgent: Open Web UI" },
-      { "command": "localagent.askSelection", "title": "LocalAgent: Send Selection to LocalAgent" },
-      { "command": "localagent.bench", "title": "LocalAgent: Run /bench" }
+      { "command": "localagent.openTui", "title": "Thomas Agent: Open Terminal UI" },
+      { "command": "localagent.openWeb", "title": "Thomas Agent: Open Web UI" },
+      { "command": "localagent.askSelection", "title": "Thomas Agent: Ask About Selection" },
+      { "command": "localagent.explainSelection", "title": "Thomas Agent: Explain Selected Code" },
+      { "command": "localagent.generateTests", "title": "Thomas Agent: Generate Unit Tests" },
+      { "command": "localagent.refactorSelection", "title": "Thomas Agent: Refactor Selection" },
+      { "command": "localagent.diagnoseError", "title": "Thomas Agent: Diagnose Active File Error" },
+      { "command": "localagent.projectChat", "title": "Thomas Agent: Context-Aware Project Chat" },
+      { "command": "localagent.bench", "title": "Thomas Agent: Run /bench" }
     ],
+    "menus": {
+      "editor/context": [
+        { "command": "localagent.explainSelection", "when": "editorHasSelection", "group": "thomas@1" },
+        { "command": "localagent.generateTests", "when": "editorHasSelection", "group": "thomas@2" },
+        { "command": "localagent.refactorSelection", "when": "editorHasSelection", "group": "thomas@3" }
+      ]
+    },
     "configuration": {
-      "title": "LocalAgent",
+      "title": "Thomas Agent",
       "properties": {
-        "localagent.webUrl": { "type": "string", "default": "http://127.0.0.1:8091", "description": "LocalAgent Web API URL (localhost only)." },
-        "localagent.executable": { "type": "string", "default": "localagent", "description": "Path to localagent CLI." }
+        "localagent.webUrl": { "type": "string", "default": "http://127.0.0.1:8091", "description": "Thomas Agent Web API URL (localhost only)." },
+        "localagent.executable": { "type": "string", "default": "thomas-agent", "description": "Path to thomas-agent / localagent CLI." }
       }
     }
   }

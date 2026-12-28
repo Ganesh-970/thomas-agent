@@ -1,3 +1,5 @@
+hooks = []
+
 [app]
 name = "Thomas Agent"
 default_mode = "normal"
@@ -16,7 +18,10 @@ base_url = "http://127.0.0.1:8090/v1"
 api_key = "local-no-key-needed"
 auto_start = true
 preload_model = "coder:fast"
-keep_resident = ["embed", "rerank"]
+keep_resident = [
+    "embed",
+    "rerank",
+]
 swap_timeout_s = 120
 request_timeout_s = 300
 ctx_size = 16384
@@ -38,7 +43,7 @@ default_rerank = "rerank"
 auto_route = true
 
 [media]
-backend = "auto" # auto | sdcpp | diffusers
+backend = "auto"
 default_t2i_model = "flux2-klein-4b"
 default_edit_model = "instruct-pix2pix"
 default_compose_model = "omnigen2"
@@ -55,24 +60,28 @@ attention_slicing_vram_gb = 10.0
 
 [cache]
 max_file_cache_entries = 256
-max_file_cache_bytes = 33554432 # 32 MB
-max_read_bytes = 2097152 # 2 MB
+max_file_cache_bytes = 33554432
+max_read_bytes = 2097152
 
 [permissions]
 allowed_extra_roots = []
 destructive_patterns = [
-    '(?i)\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r',
-    '(?i)\brm\s+-r\s+/',
-    '(?i)\bdd\s+if=',
-    '(?i)\bmkfs(\.\w+)?\b',
-    '(?i)\bgit\s+reset\s+--hard\b',
-    '(?i)\bgit\s+clean\s+-[a-z]*f',
-    '(?i)\bchmod\s+-R\b',
-    '(?i)\bchown\s+-R\b',
-    '(?i)\bdel\s+/[sqf]',
-    '(?i)\brmdir\s+/s',
-    '(?i)\bRemove-Item\b.*-Recurse.*-Force',
-    '(?i)\bformat\s+[a-z]:',
-    '(?i)\bdiskpart\b',
-    '(?i):\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;',
+    "(?i)\\brm\\s+-[a-z]*r[a-z]*f|\\brm\\s+-[a-z]*f[a-z]*r",
+    "(?i)\\brm\\s+-r\\s+/",
+    "(?i)\\bdd\\s+if=",
+    "(?i)\\bmkfs(\\.\\w+)?\\b",
+    "(?i)\\bgit\\s+reset\\s+--hard\\b",
+    "(?i)\\bgit\\s+clean\\s+-[a-z]*f",
+    "(?i)\\bchmod\\s+-R\\b",
+    "(?i)\\bchown\\s+-R\\b",
+    "(?i)\\bdel\\s+/[sqf]",
+    "(?i)\\brmdir\\s+/s",
+    "(?i)\\bRemove-Item\\b.*-Recurse.*-Force",
+    "(?i)\\bformat\\s+[a-z]:",
+    "(?i)\\bdiskpart\\b",
+    "(?i):\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;",
 ]
+
+[mcp_servers]
+
+[plugins]

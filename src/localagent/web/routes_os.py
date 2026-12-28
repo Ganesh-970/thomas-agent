@@ -62,6 +62,50 @@ class MARunBody(BaseModel):
     token_budget: int = 64000
 
 
+class MACustomRunBody(BaseModel):
+    goal: str
+    nodes: list[dict[str, Any]]  # [{key, role, title, depends_on, owned_files}]
+    token_budget: int = 64000
+
+
+class MemoryCreateBody(BaseModel):
+    key: str
+    value: str
+    project: str | None = None
+    tags: list[str] = []
+    importance: float = 0.6
+
+
+class MemoryUpdateBody(BaseModel):
+    value: str | None = None
+    tags: list[str] | None = None
+    importance: float | None = None
+
+
+class MemoryRetrieveBody(BaseModel):
+    prompt: str
+    project: str | None = None
+    limit: int = 5
+
+
+class PromptInspectBody(BaseModel):
+    text: str
+
+
+class ScopeCheckBody(BaseModel):
+    tool_name: str
+    policy: dict[str, str] = {}
+
+
+class RouterSelectBody(BaseModel):
+    task_kind: str = "coding"
+    complexity: int = 1
+
+
+class SettingsImportBody(BaseModel):
+    settings: dict[str, Any]
+
+
 class MAExecuteBody(BaseModel):
     live: bool = False
 
@@ -141,9 +185,18 @@ def build_router(state: Any) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @r.post("/builder/projects/{project_id}/run")
-    async def builder_run(project_id: str) -> dict[str, Any]:
+    async def builder_run(project_id: str, checkpoint: bool = False) -> dict[str, Any]:
         try:
-            proj = await _builder().execute_project(project_id)
+            proj = await _builder().execute_project(project_id, checkpoint_mode=checkpoint)
+            return {"ok": True, "project": proj}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.post("/builder/projects/{project_id}/approve")
+    async def builder_approve(project_id: str) -> dict[str, Any]:
+        """Approve the awaiting checkpoint and execute the next stage."""
+        try:
+            proj = await _builder().execute_project(project_id, checkpoint_mode=True)
             return {"ok": True, "project": proj}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -303,6 +356,14 @@ def build_router(state: Any) -> APIRouter:
             raise HTTPException(status_code=400, detail="Goal is required.")
         run = await _ma().create_run(body.goal, token_budget=body.token_budget)
         return {"ok": True, "run": run}
+
+    @r.post("/multiagent/custom-run")
+    async def ma_custom_run(body: MACustomRunBody) -> dict[str, Any]:
+        if not body.nodes:
+            raise HTTPException(status_code=400, detail="Provide at least one workflow node.")
+        run = await _ma().create_run(body.goal or "Custom workflow", token_budget=body.token_budget, custom_tasks=body.nodes)
+        done = await _ma().execute_run(run["id"])
+        return {"ok": True, "run": done}
 
     @r.get("/multiagent/runs/{run_id}")
     async def ma_get(run_id: str) -> dict[str, Any]:
@@ -511,6 +572,128 @@ def build_router(state: Any) -> APIRouter:
         spec.loader.exec_module(mod)
         trace = await mod.run_live_demo()
         return trace
+
+    # ---------------- Advanced Persistent Memory v2 ----------------
+    def _mem():
+        from localagent.memory_v2 import MemoryServiceV2
+
+        return MemoryServiceV2(_conn(state))
+
+    @r.get("/memory")
+    async def mem_list(project: str = "", q: str = "") -> dict[str, Any]:
+        return {"memories": await _mem().list_memories(project=project or None, query=q)}
+
+    @r.post("/memory")
+    async def mem_create(body: MemoryCreateBody) -> dict[str, Any]:
+        return {"ok": True, "memory": await _mem().remember(body.key, body.value, project=body.project, tags=body.tags, importance=body.importance)}
+
+    @r.put("/memory/{memory_id}")
+    async def mem_update(memory_id: str, body: MemoryUpdateBody) -> dict[str, Any]:
+        try:
+            return {"ok": True, "memory": await _mem().update(memory_id, value=body.value, tags=body.tags, importance=body.importance)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @r.delete("/memory/{memory_id}")
+    async def mem_delete(memory_id: str) -> dict[str, Any]:
+        return {"ok": await _mem().forget(memory_id)}
+
+    @r.delete("/memory/project/{project}")
+    async def mem_forget_project(project: str) -> dict[str, Any]:
+        try:
+            deleted = await _mem().forget_project(project)
+            return {"ok": True, "deleted": deleted}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @r.post("/memory/retrieve")
+    async def mem_retrieve(body: MemoryRetrieveBody) -> dict[str, Any]:
+        return {"memories": await _mem().retrieve_relevant(body.prompt, project=body.project, limit=body.limit)}
+
+    # ---------------- Evaluation Suite ----------------
+    @r.get("/evals/report")
+    async def evals_report() -> dict[str, Any]:
+        import json
+
+        fp = state.cfg.project_root / "docs" / "eval_results.json"
+        if not fp.is_file():
+            return {"ok": False, "message": "No evaluation report yet. POST /api/os/evals/run."}
+        return json.loads(fp.read_text(encoding="utf-8"))
+
+    @r.post("/evals/run")
+    async def evals_run() -> dict[str, Any]:
+        from localagent.evals import run_evaluation_suite
+
+        return await run_evaluation_suite()
+
+    # ---------------- Security Hardening & Audit Log ----------------
+    @r.get("/security/audit-log")
+    async def sec_audit_log(limit: int = 50) -> dict[str, Any]:
+        from localagent.security_hardening import AuditLogger
+
+        return {"entries": AuditLogger(state.cfg.data_path / "audit.jsonl").tail(limit=limit)}
+
+    @r.post("/security/inspect-prompt")
+    async def sec_inspect_prompt(body: PromptInspectBody) -> dict[str, Any]:
+        from localagent.security_hardening import inspect_untrusted_text
+
+        return inspect_untrusted_text(body.text)
+
+    @r.post("/security/scope-check")
+    async def sec_scope_check(body: ScopeCheckBody) -> dict[str, Any]:
+        from localagent.security_hardening import check_tool_scope
+
+        return check_tool_scope(body.tool_name, body.policy or None)
+
+    # ---------------- Smarter Model Router ----------------
+    @r.post("/router/select")
+    async def router_select(body: RouterSelectBody) -> dict[str, Any]:
+        from localagent.hardware import probe_hardware
+        from localagent.smart_router import SmartModelRouter
+
+        hw = await asyncio.to_thread(probe_hardware)
+        return SmartModelRouter().select_model(hw, task_kind=body.task_kind, complexity=body.complexity)
+
+    # ---------------- Settings Import / Export & Version Check ----------------
+    @r.get("/settings/export")
+    async def settings_export() -> dict[str, Any]:
+        return {
+            "app": state.cfg.app.model_dump(),
+            "server": {
+                "host": state.cfg.server.host,
+                "swap_port": state.cfg.server.swap_port,
+                "web_port": state.cfg.server.web_port,
+                "base_url": state.cfg.server.base_url,
+                "ctx_size": state.cfg.server.ctx_size,
+                "gpu_layers": state.cfg.server.gpu_layers,
+            },
+            "models": state.cfg.models.model_dump(),
+        }
+
+    @r.post("/settings/import")
+    async def settings_import(body: SettingsImportBody) -> dict[str, Any]:
+        s = body.settings
+        if isinstance(s.get("app"), dict):
+            if s["app"].get("name"):
+                state.cfg.app.name = str(s["app"]["name"]).strip()
+            if s["app"].get("default_mode") in {"normal", "plan"}:
+                state.cfg.app.default_mode = s["app"]["default_mode"]
+        if isinstance(s.get("server"), dict):
+            bu = str(s["server"].get("base_url") or "")
+            if bu:
+                if not bu.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+                    raise HTTPException(status_code=400, detail="Imported base_url must be loopback only.")
+                state.cfg.server.base_url = bu
+            if s["server"].get("ctx_size"):
+                state.cfg.server.ctx_size = max(1024, int(s["server"]["ctx_size"]))
+            if s["server"].get("gpu_layers") is not None:
+                state.cfg.server.gpu_layers = max(0, int(s["server"]["gpu_layers"]))
+        state.cfg.save()
+        return {"ok": True, "settings": await settings_export()}
+
+    @r.get("/version")
+    async def os_version() -> dict[str, Any]:
+        return {"version": "0.3.0", "repo": "https://github.com/Ganesh-970/thomas-agent"}
 
     # ---------------- Settings ----------------
     @r.get("/settings")
