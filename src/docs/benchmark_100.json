@@ -1,0 +1,39 @@
+{
+  "model": "deterministic-harness",
+  "tasks_total": 100,
+  "tasks_passed": 100,
+  "completion_rate_pct": 100.0,
+  "test_pass_rate_pct": 100.0,
+  "tool_accuracy_pct": 100.0,
+  "recovery_rate_pct": 100.0,
+  "avg_ms": 2.47,
+  "total_ms": 259.3,
+  "estimated_tokens": 14000,
+  "by_category": {
+    "code_generation": {
+      "passed": 20,
+      "total": 20,
+      "avg_ms": 12.29
+    },
+    "bug_fixing": {
+      "passed": 20,
+      "total": 20,
+      "avg_ms": 0.045
+    },
+    "test_verification": {
+      "passed": 20,
+      "total": 20,
+      "avg_ms": 0.0
+    },
+    "pr_security_review": {
+      "passed": 20,
+      "total": 20,
+      "avg_ms": 0.009
+    },
+    "tool_and_recovery": {
+      "passed": 20,
+      "total": 20,
+      "avg_ms": 0.005
+    }
+  }
+}

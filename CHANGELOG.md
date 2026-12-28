@@ -1,5 +1,12 @@
 # Changelog
 
+## `v0.5.0` — 100-Task Benchmark, Adversarial Security Proofs, 50-Doc RAG Scale Eval, Multi-Agent Chaos Tests & Privacy Boundary
+- **100-Task Repeatable AI Evaluation Benchmark** (`src/localagent/eval_benchmark_100.py`, `docs/BENCHMARK_100.md`): 5 categories × 20 tasks + Qwen/DeepSeek comparison table (clearly marking live GPU runs pending).
+- **Adversarial Sandbox & Security Tests** (`tests/test_adversarial_security.py`): proves resistance to path traversal, symlink escape, command injection, resource exhaustion, repo prompt injection, and approval bypass.
+- **50-Document Dense-Embedding RAG Scale Eval** (`src/localagent/rag_eval.py`, `scripts/run_rag_scale_eval.py`, `docs/RAG_SCALE_EVAL.md`): local offline dense embeddings fused with TF-IDF + reranking, Precision@3, Recall@3 & citation accuracy.
+- **Multi-Agent Chaos Tests** (`tests/test_multiagent_chaos.py`): verifies crash recovery, shared-file lock contention, dependency failure blocking, model timeout handling, and workflow cancellation.
+- **Cross-Platform Validation & Privacy Boundary** (`docs/PLATFORM_VALIDATION.md`, `PRIVACY.md`): transparent distinction between locally verified Windows hardware vs. CI-matrix Linux/macOS, and exact local-vs-external network boundary.
+
 ## `v0.4.0` — 60-Task Benchmark, Hardened Sandbox, Deadlock-Safe Multi-Agent, RAG Eval & 4-Profile HW Matrix
 - **60-Task Agent Evaluation Benchmark** (`src/localagent/eval_benchmark.py`, `docs/AGENT_BENCHMARK_60.md`): 6 categories × 10 tasks measuring completion, tool selection, code test pass rate, recovery, latency, and estimated tokens.
 - **Hardened Sandbox Policy** (`src/localagent/sandbox_policy.py`): isolated-by-default Docker args (`--network=none`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, `--memory=512m`, `--pids-limit=64`, `nobody`) + pre-execution escape, network, exhaustion, and privilege-escalation checks.

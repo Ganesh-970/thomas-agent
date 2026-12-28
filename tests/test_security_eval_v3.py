@@ -165,4 +165,4 @@ def test_v3_api_checkpoints_memory_settings_io_and_custom_workflow(tmp_path: Pat
         assert wf.json()["run"]["status"] == "completed"
 
         # Version endpoint
-        assert c.get("/api/os/version").json()["version"] == "0.4.0"
+        assert c.get("/api/os/version").json()["version"] == "0.5.0"

@@ -693,7 +693,7 @@ def build_router(state: Any) -> APIRouter:
 
     @r.get("/version")
     async def os_version() -> dict[str, Any]:
-        return {"version": "0.4.0", "repo": "https://github.com/Ganesh-970/thomas-agent"}
+        return {"version": "0.5.0", "repo": "https://github.com/Ganesh-970/thomas-agent"}
 
     # ---------------- Settings ----------------
     @r.get("/settings")

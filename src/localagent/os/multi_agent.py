@@ -132,7 +132,11 @@ class MultiAgentCoordinator:
         checkpoint_roles: set[str] | None = None,
     ) -> dict[str, Any]:
         """Execute ready DAG tasks in parallel with deadlock detection, timeouts, retries, locks & human checkpoints."""
-        self._cancel_flags.discard(run_id)
+        if run_id in self._cancel_flags:
+            await self.conn.execute("UPDATE ma_runs SET status='cancelled', updated_at=? WHERE id=?", (time.time(), run_id))
+            await self.post_message(run_id, "coordinator", "all", "cancelled", {"reason": "user cancelled"})
+            await self.conn.commit()
+            return await self.get_run(run_id)
         initial = await self.get_run(run_id)
         validation = validate_task_graph(initial["tasks"])
         if not validation["valid"]:

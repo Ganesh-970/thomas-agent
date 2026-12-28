@@ -77,7 +77,7 @@ All modules run inside the single unified FastAPI + React/Vite app (`localagent 
 | **Computer Use** | Explicit screen-capture consent, approval gate for risky actions, `PIL.ImageGrab` capture + `visual_debug` frame analysis, `launch_app`, `open_url`, audit log | Optional `pyautogui` raw mouse/keyboard extra |
 | **Skills Marketplace** | 7 built-in skills, `discover` catalog, malicious-pattern rejection, SHA-256 hashing, versions, disable/enable, rollback snapshots, GitHub/local/ZIP import | Hosted public community index server |
 
-Documentation: [Master Upgrade Roadmap](docs/MASTER_UPGRADE_ROADMAP.md) · [Master Architecture](docs/MASTER_ARCHITECTURE.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+Documentation: [Master Upgrade Roadmap](docs/MASTER_UPGRADE_ROADMAP.md) · [Master Architecture](docs/MASTER_ARCHITECTURE.md) · [100-Task Benchmark](docs/BENCHMARK_100.md) · [RAG Scale Eval](docs/RAG_SCALE_EVAL.md) · [Platform Validation](docs/PLATFORM_VALIDATION.md) · [Local-First Privacy](PRIVACY.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ---
 

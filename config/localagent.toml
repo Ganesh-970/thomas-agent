@@ -82,6 +82,50 @@ destructive_patterns = [
     "(?i):\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;",
 ]
 
-[mcp_servers]
+[mcp_servers.playwright]
+transport = "stdio"
+command = "npx"
+args = [
+    "-y",
+    "@playwright/mcp@latest",
+]
+env_passthrough = []
+cwd = ""
+url = ""
 
-[plugins]
+[mcp_servers.playwright.env]
+
+[mcp_servers.playwright.headers]
+
+[mcp_servers.brave-search]
+transport = "stdio"
+command = "npx"
+args = [
+    "-y",
+    "@modelcontextprotocol/server-brave-search",
+]
+env_passthrough = []
+cwd = ""
+url = ""
+
+[mcp_servers.brave-search.env]
+
+[mcp_servers.brave-search.headers]
+
+[plugins.playwright]
+enabled = true
+mcp_server = "playwright"
+
+[plugins.playwright.env]
+
+[plugins.fetch]
+enabled = true
+mcp_server = ""
+
+[plugins.fetch.env]
+
+[plugins.brave-search]
+enabled = true
+mcp_server = "brave-search"
+
+[plugins.brave-search.env]
