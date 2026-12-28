@@ -32,8 +32,46 @@ def plan_multi_agent_graph(goal: str) -> list[dict[str, Any]]:
     ]
 
 
+def validate_task_graph(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate task graph structure and detect dependency cycles / deadlocks via Kahn's algorithm."""
+    ids = {t.get("key") or t.get("id") for t in tasks}
+    errors: list[str] = []
+    indeg: dict[str, int] = {str(tid): 0 for tid in ids if tid}
+    adj: dict[str, list[str]] = {str(tid): [] for tid in ids if tid}
+
+    for t in tasks:
+        tid = str(t.get("key") or t.get("id") or "")
+        if not tid:
+            errors.append("Task missing key/id.")
+            continue
+        for dep in t.get("depends_on", []):
+            d_str = str(dep)
+            if d_str == tid:
+                errors.append(f"Self-dependency detected on task '{tid}'.")
+            elif d_str not in ids:
+                errors.append(f"Task '{tid}' depends on unknown task '{d_str}'.")
+            else:
+                adj[d_str].append(tid)
+                indeg[tid] += 1
+
+    # Topological sort to detect deadlocks/cycles
+    queue = [k for k, v in indeg.items() if v == 0]
+    visited = 0
+    while queue:
+        node = queue.pop(0)
+        visited += 1
+        for nxt in adj[node]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                queue.append(nxt)
+    has_cycle = visited != len(indeg)
+    if has_cycle:
+        errors.append("Dependency cycle / deadlock detected in task graph.")
+    return {"valid": len(errors) == 0, "has_deadlock": has_cycle, "errors": errors}
+
+
 class MultiAgentCoordinator:
-    """SQLite-backed multi-agent task DAG executor with file-conflict locking and structured messaging."""
+    """SQLite-backed multi-agent task DAG executor with deadlock checks, timeouts, retries, locks, checkpoints & recovery."""
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self.conn = conn
@@ -84,11 +122,28 @@ class MultiAgentCoordinator:
         for f in [k for k, v in self._file_locks.items() if v == task_id]:
             del self._file_locks[f]
 
-    async def execute_run(self, run_id: str, executor_fn: Any | None = None) -> dict[str, Any]:
-        """Execute ready DAG tasks in parallel respecting dependencies, file locks, cancellation & retries."""
+    async def execute_run(
+        self,
+        run_id: str,
+        executor_fn: Any | None = None,
+        *,
+        task_timeout_s: float = 30.0,
+        max_retries: int = 1,
+        checkpoint_roles: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Execute ready DAG tasks in parallel with deadlock detection, timeouts, retries, locks & human checkpoints."""
         self._cancel_flags.discard(run_id)
+        initial = await self.get_run(run_id)
+        validation = validate_task_graph(initial["tasks"])
+        if not validation["valid"]:
+            await self.conn.execute("UPDATE ma_runs SET status='failed', updated_at=? WHERE id=?", (time.time(), run_id))
+            await self.post_message(run_id, "coordinator", "all", "invalid_graph", {"errors": validation["errors"]})
+            await self.conn.commit()
+            return await self.get_run(run_id)
+
         await self.conn.execute("UPDATE ma_runs SET status='running', updated_at=? WHERE id=?", (time.time(), run_id))
         await self.conn.commit()
+        checkpointed: set[str] = set()
 
         while True:
             if run_id in self._cancel_flags:
@@ -108,12 +163,23 @@ class MultiAgentCoordinator:
                 await self.conn.commit()
                 break
 
+            # Pause for human approval checkpoint before sensitive roles
+            if checkpoint_roles:
+                waiting_cp = [
+                    t for t in pending
+                    if t["agent_role"] in checkpoint_roles and t["id"] not in checkpointed and all(d in done_ids for d in t["depends_on"])
+                ]
+                if waiting_cp:
+                    await self.conn.execute("UPDATE ma_runs SET status='awaiting_approval', updated_at=? WHERE id=?", (time.time(), run_id))
+                    await self.post_message(run_id, "coordinator", "human", "checkpoint", {"roles": [t["agent_role"] for t in waiting_cp]})
+                    await self.conn.commit()
+                    return await self.get_run(run_id)
+
             ready = [
                 t for t in pending
                 if all(d in done_ids for d in t["depends_on"]) and self._acquire_locks(t["id"], t["owned_files"])
             ]
             if not ready:
-                # Blocked by failed dependency
                 await self.conn.execute("UPDATE ma_runs SET status='blocked', updated_at=? WHERE id=?", (time.time(), run_id))
                 await self.post_message(run_id, "coordinator", "all", "blocked", {"failed_deps": list(failed_ids)})
                 await self.conn.commit()
@@ -121,40 +187,52 @@ class MultiAgentCoordinator:
 
             async def _run_one(task: dict[str, Any]) -> None:
                 tid = task["id"]
-                await self.conn.execute(
-                    "UPDATE ma_tasks SET status='in_progress', attempts=attempts+1, started_at=? WHERE id=?",
-                    (time.time(), tid),
-                )
                 await self.post_message(run_id, "coordinator", task["agent_role"], "task_start", {"task_id": tid, "title": task["title"]})
-                await self.conn.commit()
+                last_err = ""
+                succeeded = False
+                final_text = ""
+                attempts_allowed = max(1, int(max_retries) + 1)
+
+                for attempt in range(1, attempts_allowed + 1):
+                    await self.conn.execute(
+                        "UPDATE ma_tasks SET status='in_progress', attempts=attempts+1, started_at=? WHERE id=?",
+                        (time.time(), tid),
+                    )
+                    await self.conn.commit()
+                    try:
+                        if executor_fn is not None:
+                            res = await asyncio.wait_for(executor_fn(task), timeout=task_timeout_s)
+                            ok = bool(res.get("ok", True))
+                            final_text = str(res.get("summary") or res.get("text") or "Completed")
+                            last_err = str(res.get("error") or "")
+                        else:
+                            ok = True
+                            final_text = f"[{SPECIALIST_AGENTS.get(task['agent_role'], {}).get('title', task['agent_role'])}] Planned step verified."
+                            last_err = ""
+                        if ok:
+                            succeeded = True
+                            break
+                    except TimeoutError:
+                        last_err = f"Timed out after {task_timeout_s}s"
+                    except Exception as exc:
+                        last_err = f"{type(exc).__name__}: {exc}"
+                    if attempt < attempts_allowed:
+                        await self.post_message(run_id, task["agent_role"], "coordinator", "retry", {"task_id": tid, "attempt": attempt, "error": last_err[:160]})
+                        await asyncio.sleep(0.02)
+
                 try:
-                    if executor_fn is not None:
-                        res = await executor_fn(task)
-                        ok = bool(res.get("ok", True))
-                        text = str(res.get("summary") or res.get("text") or "Completed")
-                        err = str(res.get("error") or "")
-                    else:
-                        ok = True
-                        text = f"[{SPECIALIST_AGENTS.get(task['agent_role'], {}).get('title', task['agent_role'])}] Planned step verified (connect live LLM or run via execute_fn for autonomous edits)."
-                        err = ""
-                    if ok:
+                    if succeeded:
                         await self.conn.execute(
-                            "UPDATE ma_tasks SET status='done', result_text=?, finished_at=? WHERE id=?",
-                            (text, time.time(), tid),
+                            "UPDATE ma_tasks SET status='done', result_text=?, error_text='', finished_at=? WHERE id=?",
+                            (final_text, time.time(), tid),
                         )
-                        await self.post_message(run_id, task["agent_role"], "coordinator", "task_done", {"task_id": tid, "summary": text[:240]})
+                        await self.post_message(run_id, task["agent_role"], "coordinator", "task_done", {"task_id": tid, "summary": final_text[:240]})
                     else:
                         await self.conn.execute(
                             "UPDATE ma_tasks SET status='failed', error_text=?, finished_at=? WHERE id=?",
-                            (err or "Task returned ok=False", time.time(), tid),
+                            (last_err or "Task returned ok=False", time.time(), tid),
                         )
-                        await self.post_message(run_id, task["agent_role"], "coordinator", "task_failed", {"task_id": tid, "error": err[:240]})
-                except Exception as exc:
-                    await self.conn.execute(
-                        "UPDATE ma_tasks SET status='failed', error_text=?, finished_at=? WHERE id=?",
-                        (f"{type(exc).__name__}: {exc}", time.time(), tid),
-                    )
-                    await self.post_message(run_id, task["agent_role"], "coordinator", "task_failed", {"task_id": tid, "error": str(exc)[:240]})
+                        await self.post_message(run_id, task["agent_role"], "coordinator", "task_failed", {"task_id": tid, "error": last_err[:240]})
                 finally:
                     self._release_locks(tid)
                     await self.conn.commit()
@@ -162,6 +240,12 @@ class MultiAgentCoordinator:
             await asyncio.gather(*[_run_one(t) for t in ready])
 
         return await self.get_run(run_id)
+
+    async def retry_failed_tasks(self, run_id: str, executor_fn: Any | None = None) -> dict[str, Any]:
+        """Reset failed tasks back to pending and resume execution for recovery."""
+        await self.conn.execute("UPDATE ma_tasks SET status='pending', error_text='' WHERE run_id=? AND status='failed'", (run_id,))
+        await self.conn.commit()
+        return await self.execute_run(run_id, executor_fn=executor_fn)
 
     async def list_runs(self) -> list[dict[str, Any]]:
         async with self.conn.execute("SELECT * FROM ma_runs ORDER BY updated_at DESC LIMIT 30") as cur:

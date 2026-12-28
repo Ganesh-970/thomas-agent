@@ -1,5 +1,12 @@
 # Changelog
 
+## `v0.4.0` — 60-Task Benchmark, Hardened Sandbox, Deadlock-Safe Multi-Agent, RAG Eval & 4-Profile HW Matrix
+- **60-Task Agent Evaluation Benchmark** (`src/localagent/eval_benchmark.py`, `docs/AGENT_BENCHMARK_60.md`): 6 categories × 10 tasks measuring completion, tool selection, code test pass rate, recovery, latency, and estimated tokens.
+- **Hardened Sandbox Policy** (`src/localagent/sandbox_policy.py`): isolated-by-default Docker args (`--network=none`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, `--memory=512m`, `--pids-limit=64`, `nobody`) + pre-execution escape, network, exhaustion, and privilege-escalation checks.
+- **Multi-Agent Reliability** (`src/localagent/os/multi_agent.py`): Kahn's cycle/deadlock detection, task graph validation, per-task timeouts, automatic retries, `retry_failed_tasks()`, and human approval checkpoints (`awaiting_approval`).
+- **RAG Quality & Evaluation** (`src/localagent/rag_eval.py`, `docs/RAG_EVAL.md`): RRF + coverage reranker, Precision@2, Recall@2, Citation Correctness, and ~200 KB large-document ingestion benchmark.
+- **4-Profile Hardware Compatibility Matrix** (`docs/HARDWARE_MATRIX.md`): CPU-only, 4 GB, 8 GB, and 24 GB VRAM compatibility & tuning tables.
+
 ## `v0.3.0` — Priority 1, 2 & 3 Complete Upgrade
 - **P0 Security Hardening** (`src/localagent/security_hardening.py`): per-tool permission scopes (`allow`/`approve`/`deny`), path traversal checks, secret redaction in logs/audit, prompt-injection scanner, append-only redacted JSONL `AuditLogger`.
 - **P0 AI Agent Evaluation Suite** (`src/localagent/evals.py`, `scripts/run_evals.py`, `docs/EVAL_REPORT.md`): 6-task benchmark measuring task success rate (**100.0%**), tool-call accuracy (**94.1%**), recovery rate (**100.0%**), token budget, and wall time.
