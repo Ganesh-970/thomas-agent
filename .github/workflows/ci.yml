@@ -22,6 +22,7 @@ jobs:
         run: pip-audit --progress-spinner off
 
   pytest-matrix:
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -36,12 +37,16 @@ jobs:
       - run: pytest tests -q
 
   frontend:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: npm --prefix webui install --no-audit --no-fund
-      - run: npx --prefix webui tsc --noEmit
-      - run: npm --prefix webui run build
+      - run: npm install --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm run build

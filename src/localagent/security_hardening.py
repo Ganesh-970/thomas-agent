@@ -104,10 +104,17 @@ def check_tool_scope(
 
 
 def is_safe_workspace_path(root: Path, candidate: str | Path) -> tuple[bool, str]:
-    """Strictly verify canonical resolved path stays inside workspace root (blocks traversal/symlink escape)."""
+    """Strictly verify canonical resolved path stays inside workspace root (blocks traversal/symlink escape across OSes)."""
     try:
+        raw = str(candidate)
+        # Normalize Windows backslashes so Windows-style traversal (`..\..\`) is blocked on Linux/macOS too
+        norm = raw.replace("\\", "/")
+        parts = [p for p in norm.split("/") if p]
+        if ".." in parts:
+            return False, f"Path traversal ('..') blocked: {raw}"
         base = root.resolve()
-        target = (base / str(candidate)).resolve() if not Path(candidate).is_absolute() else Path(candidate).resolve()
+        cand_path = Path(norm)
+        target = (base / cand_path).resolve() if not cand_path.is_absolute() else cand_path.resolve()
         if target == base or base in target.parents:
             return True, str(target)
         return False, f"Path escapes workspace root: {target}"
